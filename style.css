@@ -118,7 +118,7 @@ img {
 }
 
 .report {
-  counter-reset: turn;
+  counter-reset: round turn;
 }
 
 .turn:nth-of-type(odd) {
@@ -126,11 +126,23 @@ img {
 }
 
 .turn:nth-of-type(odd) > img,
-.turn:nth-of-type(odd) > .photos {
+.turn:nth-of-type(odd) > .photos,
+.turn:nth-of-type(odd) > .beat > img,
+.turn:nth-of-type(odd) > .beat > .photos {
   order: 2;
 }
 
-/* Two or more photos in one move: wrap them in <div class="photos"> */
+/* A move with several photos that each have their own text: one <div class="beat"> per photo.
+   Each beat is a row, so the text always stays level with its photo. */
+.beat {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: inherit;
+  gap: inherit;
+  align-items: start;
+}
+
+/* Two or more photos sharing the same text: wrap them in <div class="photos"> */
 .photos {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -157,14 +169,67 @@ img {
   border: 2px solid #000;
 }
 
+/* Text beside the second and later photos in a move: no number */
+.caption.is-more {
+  padding-top: 0;
+}
+
+.caption.is-more::before {
+  content: none;
+}
+
 .caption p {
   margin: 0 0 0.7rem;
   text-align: justify;
   hyphens: auto;
 }
 
-.caption p:first-child::first-line {
+.caption:not(.is-more) p:first-child::first-line {
   font-weight: bold;
+}
+
+/* Turn heading: groups the moves below it, which are then numbered 1.1, 1.2 and so on */
+.turn-heading {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin: 2.5rem 2rem 1.5rem;
+  background: #000;
+  color: #fff;
+  border: 3px solid #000;
+  box-shadow: 5px 5px 0 var(--red);
+  font-family: var(--heading-font);
+  font-weight: normal;
+  font-size: clamp(1.3rem, 1rem + 1.5vw, 1.9rem);
+  line-height: 1.25;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  counter-increment: round;
+  counter-set: turn 0;
+}
+
+.turn-heading::before {
+  content: counter(round);
+  flex: none;
+  align-self: stretch;
+  padding: 0.25rem 0.8rem;
+  background: var(--yellow);
+  color: #000;
+}
+
+.turn-heading ~ .turn .caption:not(.is-more)::before {
+  content: counter(round) "." counter(turn);
+}
+
+.turn-heading + .turn {
+  border-top: 0;
+  padding-top: 0;
+}
+
+/* A move with no photo: the text uses the full width */
+.turn > .caption:only-child,
+.beat > .caption:only-child {
+  grid-column: 1 / -1;
 }
 
 /* Result */
@@ -184,6 +249,10 @@ footer p {
   margin: 0;
   font-style: italic;
   font-size: 1.15rem;
+}
+
+footer p + p {
+  margin-top: 0.7rem;
 }
 
 /* Battlefield map at the top */
@@ -210,6 +279,48 @@ figure.map {
   letter-spacing: 0.1em;
 }
 
+/* Army lists: a grid of pictures. Click one to see it full size. */
+.army-lists {
+  margin: 2rem 2rem;
+  padding-top: 1.5rem;
+  border-top: 2px solid #000;
+}
+
+.army-lists h2 {
+  display: inline-block;
+  background: #000;
+  color: var(--yellow);
+  padding: 0.1rem 0.8rem;
+  transform: skew(-8deg);
+}
+
+.lists {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 1.5rem;
+  align-items: start;
+  margin-top: 0.6rem;
+}
+
+.lists figure {
+  margin: 0;
+}
+
+.lists a {
+  display: block;
+  cursor: zoom-in;
+}
+
+.lists figcaption {
+  margin-top: 0.6rem;
+  text-align: center;
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 0.8rem;
+  font-weight: bold;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+
 /* Tablet and down: tighter margins, edge-to-edge page */
 @media (max-width: 900px) {
   body {
@@ -224,6 +335,8 @@ figure.map {
   .setup,
   .map,
   footer,
+  .army-lists,
+  .turn-heading,
   .turn {
     margin-left: 1.25rem;
     margin-right: 1.25rem;
@@ -239,17 +352,24 @@ figure.map {
     margin: 1.5rem 1rem;
   }
 
+  .beat {
+    display: block;
+  }
+
+  .beat + .beat {
+    margin-top: 1.5rem;
+  }
+
   .turn > img,
-  .turn > .photos {
+  .turn > .photos,
+  .beat > img,
+  .beat > .photos {
     margin-bottom: 0.5rem;
   }
 
-  .turn:nth-of-type(odd) > img,
-  .turn:nth-of-type(odd) > .photos {
-    order: 0;
-  }
-
   .setup,
+  .army-lists,
+  .turn-heading,
   footer {
     margin-left: 1rem;
     margin-right: 1rem;

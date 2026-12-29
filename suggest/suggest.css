@@ -1,0 +1,8 @@
+/* The page where friends suggest corrections. Buttons and dialogs come from ../editor/editor.css. */
+.topbar p { margin: 0; line-height: 1.3; }
+.report { scroll-margin-top: 5rem; }
+.turn .caption, .turn .caption.is-more { min-height: 4rem; }
+.is-changed { background: #fff3b0; box-shadow: 0 0 0 2px var(--yellow); }
+.turn-heading .is-changed, h1.is-changed, footer .is-changed, .setup h2.is-changed, .army-lists h2.is-changed { background: #5a4a00; }
+.message { width: 100%; height: 9rem; padding: 0.5rem; font: 0.8rem/1.4 var(--ui); border: 2px solid #000; background: #fff; color: #000; resize: vertical; }
+.notice { margin: 3rem auto; max-width: 34rem; padding: 0 1.5rem; }
