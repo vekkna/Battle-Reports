@@ -1,8 +1,10 @@
 import { api, button, dialog, el, field, pickFiles, toast } from './ui.js';
 import { listAlt, makeBeat, makeBlock, parseReport, photosOf, plainText, readLine, readParagraphs, textOf, writeReport } from './report.js';
-import { cutOut, openCropper } from './crop.js';
+import { openCropper } from './crop.js';
+import { canvasOf, drawPhoto, toBlob, WHOLE } from './photo.js';
+import { closeStyler, openStyler, showStyle } from './style.js';
 import { apply, locate, marked, reportSlots, sameWords, unpack } from '../suggest/changes.js';
-import { blankMap, carryOn, importSvg, openMapEditor, standing } from './map.js';
+import { blankMap, carryOn, importSvg, openMapEditor, openPhotoEditor, standing } from './map.js';
 
 const app = document.getElementById('app');
 const MAX_SIDE = 1600; // photos are shrunk to this many pixels on the long side
@@ -15,6 +17,7 @@ let doc = null; // the open report: { id, hash, card, report, page, outline, sta
 
 async function showHome() {
   doc = null;
+  showStyle({});
   document.title = 'Battle Report Editor';
   const reports = (await api('GET', 'reports')).reverse();
   app.replaceChildren(el('main', { class: 'report home' },
@@ -36,7 +39,9 @@ async function newReport() {
 
 async function openReport(id) {
   const data = await api('GET', `reports/${id}`);
+  await closeStyler({ ask: false });
   doc = { id, hash: data.hash, card: data.card, report: parseReport(data.html), stamp: Date.now(), dirty: false };
+  showStyle(doc.report.style);
   doc.status = el('span', { class: 'status', role: 'status' }, 'Saved');
   doc.page = el('main', { class: 'report' });
   doc.outline = el('div', { class: 'outline', 'aria-label': 'Contents' });
@@ -46,6 +51,7 @@ async function openReport(id) {
       button('Add photos', () => addPhotoMoves(endIndex()), { title: 'Add several photos at once. Each one becomes a new move.' }),
       button('Army lists', goToLists, { title: 'Add pictures of the army lists' }),
       button('Home page card', editCard),
+      button('Style', () => openStyler(doc.report.style, (style) => { doc.report.style = style; changed(); }), { title: 'Change the fonts and colours of this report' }),
       button('Corrections', () => guard(corrections()), { title: 'Let friends suggest changes to the text, and review what they send you' }),
       button('Preview', async () => { const tab = window.open('', '_blank'); await save(); if (tab) tab.location = `/reports/${doc.id}/index.html`; }, { class: 'btn is-primary' })),
     el('div', { class: 'workspace' }, doc.outline, doc.page));
@@ -276,35 +282,73 @@ async function openPicture(src) {
   return img.decode().then(() => img, () => null);
 }
 
-// Swaps a picture for another file. The old crop no longer applies unless a new one is given.
-function setPicture(target, { src, crop }) {
+// Swaps a picture for another file. The old crop and marks no longer apply unless new ones are given.
+function setPicture(target, { src, crop, clean, marks }) {
   target.src = src;
-  if (crop) target.crop = crop; else delete target.crop;
+  Object.assign(target, { crop, clean, marks });
+  for (const key of ['crop', 'clean', 'marks']) if (!target[key]) delete target[key];
 }
 
-// The original file is kept, so a cropped picture can be cropped again from the full photo.
+const isWhole = (box) => box.every((v, n) => v === WHOLE[n]);
+
+// Opens the photo behind a picture. The original file is always kept, so crops, marks and erasing can be changed later.
+async function openOriginal({ src, crop, clean, marks }) {
+  const [from, box] = crop ? [crop.from, crop.box] : [src, WHOLE];
+  const original = await openPicture(from);
+  if (original) {
+    const cleaned = clean && await openPicture(clean);
+    const same = cleaned && cleaned.naturalWidth === original.naturalWidth && cleaned.naturalHeight === original.naturalHeight;
+    return { from, box, marks: marks || [], original, clean: same ? clean : undefined, picture: same ? cleaned : original };
+  }
+  const img = crop && await openPicture(src); // the original has gone, so carry on from what is left
+  if (!img) throw new Error('That picture could not be opened.');
+  return { from: src, box: WHOLE, marks: [], original: img, picture: img };
+}
+
+// Makes the picture that shows, saves it, and puts it in the report.
+async function putPicture(target, { from, box, clean, marks }, picture, message) {
+  const { id } = doc;
+  const before = { src: target.src, crop: target.crop, clean: target.clean, marks: target.marks };
+  const edited = clean || marks.length > 0;
+  let next = { src: from };
+  if (edited || !isWhole(box)) {
+    const png = /\.png$/i.test(from);
+    const blob = await toBlob(await drawPhoto(canvasOf(picture), box, marks), png ? 'image/png' : 'image/jpeg', 'name' in target ? 0.92 : 0.8);
+    const { src } = await api('POST', `reports/${id}/images?name=${encodeURIComponent(`${stemOf(from)}-${edited ? 'edit' : 'crop'}`)}`, blob);
+    next = { src, crop: { box, from }, clean, marks: marks.length ? marks : undefined };
+  }
+  if (doc?.id !== id || next.src === before.src) return;
+  const show = (state) => { setPicture(target, state); render(); changed(); };
+  show(next);
+  toast(message, { action: 'Undo', onaction: () => show(before) });
+}
+
+const stemOf = (src) => src.split('/').pop().replace(/\.\w+$/, '');
+
 async function cropPicture(target) {
   const { id } = doc;
-  const before = { src: target.src, crop: target.crop };
-  let from = target.crop?.from || target.src;
-  let img = await openPicture(from);
-  if (!img && target.crop) { from = target.src; img = await openPicture(from); }
-  if (!img) throw new Error('That picture could not be opened.');
-  const choice = await openCropper(img, from === target.crop?.from ? target.crop.box : null);
-  if (!choice || doc?.id !== id) return;
-  let next = { src: from };
-  if (choice.crop) {
-    const png = /\.png$/i.test(from);
-    const blob = await cutOut(img, choice.crop, png ? 'image/png' : 'image/jpeg', 'name' in target ? 0.92 : 0.8);
-    const name = `${from.split('/').pop().replace(/\.\w+$/, '')}-crop`;
-    const { src } = await api('POST', `reports/${id}/images?name=${encodeURIComponent(name)}`, blob);
-    if (doc?.id !== id) return;
-    next = { src, crop: { box: choice.crop, from } };
+  const photo = await openOriginal(target);
+  const { picture, box, marks } = photo;
+  let shown = picture;
+  if (marks.length) { // show the marks too, so they are not cut off by accident
+    shown = el('img', { alt: '', draggable: false });
+    shown.src = (await drawPhoto(canvasOf(picture), WHOLE, marks)).toDataURL('image/jpeg', 0.9);
+    await shown.decode();
   }
-  if (next.src === before.src) return;
-  const show = (picture) => { setPicture(target, picture); render(); changed(); };
-  show(next);
-  toast(choice.crop ? 'Picture cropped.' : 'Showing the whole picture.', { action: 'Undo', onaction: () => show(before) });
+  const choice = await openCropper(shown, isWhole(box) ? null : box);
+  if (!choice || doc?.id !== id) return;
+  await putPicture(target, { ...photo, box: choice.crop || WHOLE }, picture, choice.crop ? 'Picture cropped.' : 'Showing the whole picture.');
+}
+
+async function editPhoto(target) {
+  const { id } = doc;
+  const photo = await openOriginal(target);
+  await openPhotoEditor({ ...photo, picture: canvasOf(photo.picture), original: canvasOf(photo.original) }, 'Edit photo', async ({ marks, erased, picture }) => {
+    let { clean } = photo;
+    if (erased) clean = (await api('POST', `reports/${id}/images?name=${encodeURIComponent(`${stemOf(photo.from)}-clean`)}`, await toBlob(picture, 'image/jpeg', 0.92))).src;
+    if (!erased && JSON.stringify(marks) === JSON.stringify(photo.marks)) return;
+    await putPicture(target, { ...photo, clean, marks }, picture, 'Photo saved.');
+  });
 }
 
 const cropButton = (target) => button('Crop', () => guard(cropPicture(target)));
@@ -529,7 +573,7 @@ function shot(block, holder, photo) {
     redraw();
   };
   return el('div', { class: 'shot' }, el('img', { src: pictureUrl(photo.src), alt: photo.alt }),
-    el('div', { class: 'tools' }, cropButton(photo), button('Replace', replace), button('Describe', () => describe(photo)),
+    el('div', { class: 'tools' }, button('Edit photo', () => guard(editPhoto(photo)), { class: 'btn is-primary', title: 'Draw arrows, strikes and routs on the photo, or erase cards' }), cropButton(photo), button('Replace', replace), button('Describe', () => describe(photo)),
       (n > 0 || b > 0) && button('Move up', up, { title: n > 0 ? 'Swap with the photo above' : 'Swap with the photo above. The text beside it moves too.' }),
       n > 0 && block.beats && button('Give it its own text', split, { title: 'Starts a separate piece of text that stays beside this photo' }),
       n === 0 && b > 0 && button('Share the text above', share, { title: 'Joins this photo and its text to the one above' }),
@@ -911,6 +955,7 @@ async function reviewCorrections({ name, changes }) {
 const guard = (promise) => promise.catch((err) => { console.error(err); toast(err.message, { error: true }); });
 
 async function route() {
+  if (!await closeStyler()) { history.replaceState(null, '', `#/${doc.id}`); return; }
   await save();
   if (doc?.dirty) { history.replaceState(null, '', `#/${doc.id}`); return; } // the save failed: stay, so nothing is lost
   const id = location.hash.match(/^#\/([\w-]+)$/)?.[1];

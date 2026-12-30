@@ -21,8 +21,11 @@ async function load() {
   if (!/^[\w-]+$/.test(id)) { notice('Link not complete', 'Part of this link is missing. Ask for it to be sent again.'); return; }
   const base = new URL(`../reports/${id}/`, location.href);
   const res = await fetch(new URL('index.html', base), { cache: 'no-cache' });
-  const main = res.ok && new DOMParser().parseFromString(await res.text(), 'text/html').querySelector('main.report');
+  const page = res.ok && new DOMParser().parseFromString(await res.text(), 'text/html');
+  const main = page && page.querySelector('main.report');
   if (!main) { notice('Report not found', 'This report is not online yet, or it has been moved. Ask whoever sent you the link.'); return; }
+  const style = page.querySelector('#report-style'); // the report's own fonts and colours
+  if (style) document.head.append(document.adoptNode(style));
   open(document.adoptNode(main), base);
 }
 

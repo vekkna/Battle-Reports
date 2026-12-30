@@ -1,6 +1,7 @@
 // The map editor: a full-screen window with tools on the left, the table in the middle and settings on the right.
 import { button, dialog, el, field } from './ui.js';
 import { arrowControl, blankMap, drawItem, halfExtent, hillPoints, KINDS, LAYERS, layerItems, linePath, mapPng, mapSvg, newId, scatterTrees } from './mapdraw.js';
+import { BRUSH_MAX, BRUSH_MIN, BRUSHES, brushButton, openSheet, PHOTO_TOOLS, photoSettings } from './photo.js';
 
 export { blankMap, carryOn, importSvg, standing } from './mapdraw.js';
 
@@ -19,9 +20,18 @@ const round = (v) => Math.round(v * 10) / 10;
 
 // Opens the editor on a copy of `source`. `onsave({map, svg, png})` stores it; the window stays open if that fails.
 // Resolves with what onsave returned, or undefined if the map was not saved.
-export function openMapEditor(source, title, onsave) {
+export const openMapEditor = (source, title, onsave) => open(structuredClone(source), title, onsave);
+
+// The same window over a photo instead of a table, with marks and an eraser. See openSheet for what `photo` holds.
+// `onsave` gets { marks, erased, picture }, where `picture` is the whole photo without marks.
+export function openPhotoEditor(photo, title, onsave) {
+  const sheet = openSheet(photo);
+  return open(sheet.map, title, onsave, sheet).finally(sheet.close);
+}
+
+function open(map, title, onsave, sheet = null) {
   return new Promise((resolve) => {
-    const s = { map: structuredClone(source), tool: null, sel: new Set(), drag: null, last: {}, history: [], at: -1, resolve, onsave };
+    const s = { map, sheet, noun: sheet ? 'photo' : 'map', tool: null, sel: new Set(), drag: null, last: {}, history: [], at: -1, resolve, onsave };
     s.map.prev ||= {};
     build(s, title);
     commit(s);
@@ -41,7 +51,7 @@ function build(s, title) {
   s.hint = el('div', { class: 'hint' });
   s.undo = button('Undo', () => step(s, -1), { title: 'Ctrl+Z' });
   s.redo = button('Redo', () => step(s, 1), { title: 'Ctrl+Y' });
-  s.save = button('Save map', () => finish(s), { class: 'btn is-primary' });
+  s.save = button(`Save ${s.noun}`, () => finish(s), { class: 'btn is-primary' });
   s.lock = el('input', { type: 'checkbox', onchange: () => { s.map.lock = s.lock.checked; if (s.map.lock) selectOnly(s, selected(s).filter((i) => !isTerrain(i))); commit(s); refresh(s); } });
   s.arrows = el('input', { type: 'checkbox', onchange: () => {
     s.map.arrows = s.arrows.checked;
@@ -50,15 +60,17 @@ function build(s, title) {
   } });
   s.arrowsToggle = el('label', { class: 'check', title: 'Draws a red arrow from where each unit stood on the last map' }, s.arrows, 'Arrows follow moved units');
   s.box = el('dialog', { class: 'mapper', 'aria-label': title },
-    el('div', { class: 'topbar' }, el('span', { class: 'topbar-title' }, title), s.undo, s.redo,
-      el('label', { class: 'check', title: 'Stops you dragging the terrain by accident' }, s.lock, 'Lock terrain'), s.arrowsToggle,
-      el('span', { class: 'spacer' }), button('Cancel', () => cancel(s)), s.save),
-    el('div', { class: 'mapper-body' }, s.palette, el('div', { class: 'stage' }, s.svg, s.hint), s.panel));
+    el('div', { class: 'topbar' }, [el('span', { class: 'topbar-title' }, title), s.undo, s.redo,
+      !s.sheet && el('label', { class: 'check', title: 'Stops you dragging the terrain by accident' }, s.lock, 'Lock terrain'), s.arrowsToggle,
+      el('span', { class: 'spacer' }), button('Cancel', () => cancel(s)), s.save]),
+    el('div', { class: 'mapper-body' }, s.palette, el('div', { class: 'stage' }, s.sheet?.view, s.svg, s.hint), s.panel));
 
   s.svg.addEventListener('pointerdown', (e) => pointerDown(s, e));
   s.svg.addEventListener('pointermove', (e) => pointerMove(s, e));
   s.svg.addEventListener('pointerup', (e) => pointerUp(s, e));
-  s.svg.addEventListener('pointercancel', () => { if (s.drag) { s.drag = null; restore(s); } });
+  s.svg.addEventListener('pointercancel', () => { if (s.drag) { s.drag = null; s.stroke = null; restore(s); } });
+  s.svg.addEventListener('pointerleave', () => { if (s.hover) { s.hover = null; draw(s); } });
+  s.svg.addEventListener('wheel', (e) => { if (!e.ctrlKey && e.deltaY && resizeBrush(s, e.deltaY < 0 ? 1 : -1)) e.preventDefault(); }, { passive: false });
   s.svg.addEventListener('dblclick', (e) => doubleClick(s, e));
   s.box.addEventListener('cancel', (e) => e.preventDefault()); // Escape deselects instead of closing
   // Clicking the table leaves nothing focused, and key presses then miss this window, so listen to the whole page.
@@ -85,7 +97,7 @@ const dirty = (s) => JSON.stringify(s.map) !== s.history[0];
 
 async function cancel(s) {
   if (dirty(s)) {
-    const sure = await dialog('Close without saving?', (done) => [el('p', {}, 'Your changes to this map will be lost.'),
+    const sure = await dialog('Close without saving?', (done) => [el('p', {}, `Your changes to this ${s.noun} will be lost.`),
       el('div', { class: 'dialog-actions' }, button('Keep editing', () => done(false)), button('Close without saving', () => done(true), { class: 'btn is-primary' }))]);
     if (!sure) return;
   }
@@ -93,15 +105,17 @@ async function cancel(s) {
 }
 
 async function finish(s) {
+  if (s.sheet?.busy) return;
   s.save.disabled = true;
   s.save.textContent = 'Saving…';
   try {
+    if (s.sheet) { close(s, await s.onsave({ marks: s.sheet.marks(s.map), erased: s.map.clean > 0, picture: s.sheet.picture })); return; }
     const svg = mapSvg(s.map);
     close(s, await s.onsave({ map: s.map, svg, png: await mapPng(s.map, svg) }));
   } catch (err) {
     s.save.disabled = false;
-    s.save.textContent = 'Save map';
-    s.hint.textContent = `The map was not saved. ${err.message}`;
+    s.save.textContent = `Save ${s.noun}`;
+    s.hint.textContent = `The ${s.noun} was not saved. ${err.message}`;
     s.hint.classList.add('is-error');
   }
 }
@@ -119,6 +133,7 @@ function commit(s) {
 
 function restore(s) {
   s.map = JSON.parse(s.history[s.at]);
+  s.sheet?.show(s.map.clean);
   s.sel = new Set([...s.sel].filter((id) => s.map.items.some((i) => i.id === id)));
   s.undo.disabled = s.at <= 0;
   s.redo.disabled = s.at >= s.history.length - 1;
@@ -126,7 +141,7 @@ function restore(s) {
 }
 
 function step(s, by) {
-  if (s.history[s.at + by] === undefined) return;
+  if (s.history[s.at + by] === undefined || s.sheet?.busy) return;
   s.at += by;
   restore(s);
 }
@@ -210,17 +225,23 @@ function grabArea(i) {
     const c = arrowControl(i);
     return `<path d="M${i.x1},${i.y1} Q${c.x},${c.y} ${i.x2},${i.y2}" class="grab" stroke-width="${Math.max(18, i.w)}"/>`;
   }
+  if (i.type === 'ring') return `<ellipse cx="${i.x}" cy="${i.y}" rx="${i.w / 2}" ry="${i.h / 2}" transform="rotate(${i.rot || 0} ${i.x} ${i.y})" class="grab" stroke-width="18"/>`;
   return shape === 'line' ? `<path d="${linePath(i)}" class="grab" stroke-width="${Math.max(18, i.w)}"/>` : '';
 }
 
 function draw(s) {
   const { map, svg } = s;
   svg.setAttribute('viewBox', `${-PAD} ${-PAD} ${map.width + PAD * 2} ${map.height + PAD * 2}`);
-  const k = 1 / (svg.getScreenCTM()?.a || 1); // one screen pixel, in map units
+  const place = svg.getScreenCTM();
+  const k = 1 / (place?.a || 1); // one screen pixel, in map units
+  if (s.sheet && place) { // keep the photo exactly behind the drawing
+    const stage = svg.parentNode.getBoundingClientRect();
+    Object.assign(s.sheet.view.style, { left: `${place.e - stage.left}px`, top: `${place.f - stage.top}px`, width: `${map.width / k}px`, height: `${map.height / k}px` });
+  }
   const ghosts = map.items.filter((i) => i.type === 'unit' && map.prev[i.id] && Math.hypot(map.prev[i.id].x - i.x, map.prev[i.id].y - i.y) > 6)
     .map((i) => { const p = { w: i.w, h: i.h, rot: i.rot || 0, ...map.prev[i.id] }; return `<rect class="ghost" x="${p.x - p.w / 2}" y="${p.y - p.h / 2}" width="${p.w}" height="${p.h}" rx="3" transform="rotate(${p.rot} ${p.x} ${p.y})"/>`; }).join('');
   svg.innerHTML = `<defs><clipPath id="table-edge"><rect width="${map.width}" height="${map.height}"/></clipPath></defs>
-    <rect class="ground" width="${map.width}" height="${map.height}" fill="${map.ground}"/>
+    <rect class="ground" width="${map.width}" height="${map.height}" fill="${s.sheet ? 'transparent' : map.ground}"/>
     <g clip-path="url(#table-edge)">${LAYERS.map((layer) => (layer === 'units' ? ghosts : '')
       + `<g class="layer${layer === 'terrain' && map.lock ? ' is-locked' : ''}">${layerItems(map, layer).map((i) => `<g class="item" data-id="${i.id}">${drawItem(i, map)}${grabArea(i)}</g>`).join('')}</g>`).join('')}</g>
     ${overlay(s, k)}`;
@@ -255,6 +276,9 @@ function overlay(s, k) {
     else out += knob(i.x + i.r * 0.71, i.y + i.r * 0.71, 'data-size="1"');
   }
   const d = s.drag;
+  if (s.stroke && s.tool?.type === 'pick') out += `<polygon class="loop" points="${s.stroke.pts.map((p) => `${p.x},${p.y}`).join(' ')}" stroke-width="${2 * k}" stroke-dasharray="${6 * k} ${4 * k}"/>`;
+  else if (s.stroke) out += `<polyline class="stroke" points="${s.stroke.pts.concat(s.stroke.pts[0] === s.stroke.pts.at(-1) ? s.stroke.pts : []).map((p) => `${p.x},${p.y}`).join(' ')}" stroke-width="${s.stroke.r * 2}"/>`;
+  if (s.hover && s.tool?.brush && s.tool.type !== 'pick' && !s.sheet.busy) out += `<circle class="brush" cx="${s.hover.x}" cy="${s.hover.y}" r="${s.sheet.brush}" stroke-width="${1.5 * k}"/>`;
   if (d?.kind === 'marquee' || (d?.kind === 'new' && d.box)) {
     out += `<rect class="marquee" ${line} x="${Math.min(d.from.x, d.to.x)}" y="${Math.min(d.from.y, d.to.y)}" width="${Math.abs(d.to.x - d.from.x)}" height="${Math.abs(d.to.y - d.from.y)}"/>`;
   }
@@ -273,6 +297,8 @@ function refresh(s) {
 
 function drawHint(s) {
   s.hint.classList.remove('is-error');
+  if (s.tool?.brush) { s.hint.textContent = `${BRUSHES[s.tool.type].name}: ${BRUSHES[s.tool.type].hint} Press Esc when you are done.`; return; }
+  if (s.sheet && !s.tool) { s.hint.textContent = 'Drag marks from the left onto the photo, or pick an eraser. Del removes what is selected. Ctrl+Z undoes.'; return; }
   s.hint.textContent = s.tool ? `${KINDS[s.tool.type].name}: ${HINTS[s.tool.type] || HINTS[KINDS[s.tool.type].shape]} Hold Shift to place more than one.`
     : s.map.items.length ? 'Drag things from the left onto the table. Drag across empty ground to select several. Del removes what is selected. Ctrl+Z undoes.' : 'Drag something from the left onto the table.';
 }
@@ -282,7 +308,7 @@ function drawHint(s) {
 function setTool(s, tool) {
   s.tool = s.tool && s.tool.type === tool.type && s.tool.army === tool.army ? null : tool;
   s.sel.clear();
-  if (s.tool && KINDS[tool.type].layer === 'terrain') s.map.lock = false; // new terrain has to be movable
+  if (s.tool && KINDS[tool.type]?.layer === 'terrain') s.map.lock = false; // new terrain has to be movable
   refresh(s);
 }
 
@@ -292,6 +318,8 @@ const SAMPLES = {
   road: { pts: [{ x: -34, y: 10 }, { x: 0, y: 3 }, { x: 34, y: -10 }], w: 11 }, wall: { pts: [{ x: -26, y: 6 }, { x: 0, y: -4 }, { x: 26, y: 2 }], w: 6 },
   bridge: { w: 44, h: 24 }, building: { w: 32, h: 32 }, field: { w: 50, h: 32 }, rough: { w: 50, h: 30 }, pond: { w: 50, h: 30 },
   move: { x1: -26, y1: 8, x2: 28, y2: -4, bend: 0.12, w: 7 }, shoot: { x1: -28, y1: 0, x2: 28, y2: 0, bend: 0, w: 5 },
+  charge: { x1: -28, y1: 9, x2: 29, y2: -4, bend: 0.12, w: 10 }, magic: { x1: -29, y1: 5, x2: 29, y2: -2, bend: 0, w: 4 }, rout: { x1: -29, y1: 3, x2: 29, y2: 0, bend: 0, w: 4 },
+  swords: { r: 17 }, strike: { r: 17 }, skull: { r: 16 }, dead: { r: 18 }, flag: { r: 17 }, shield: { r: 16 }, ring: { w: 50, h: 28 }, number: { r: 15, label: '1' },
   clash: { r: 19 }, objective: { r: 13 }, text: { r: 20, label: 'Abc' },
 };
 
@@ -303,6 +331,13 @@ function toolButton(s, type) {
 
 function drawPalette(s) {
   const top = s.palette.scrollTop;
+  if (s.sheet) {
+    s.palette.replaceChildren(el('div', { class: 'group-title' }, 'Erase'),
+      el('div', { class: 'tools-grid' }, Object.keys(BRUSHES).map((type) => brushButton(type, s.tool?.type === type, () => setTool(s, { type, brush: true })))),
+      ...PHOTO_TOOLS.flatMap(([title, types]) => [el('div', { class: 'group-title' }, title), el('div', { class: 'tools-grid' }, types.map((t) => toolButton(s, t)))]));
+    s.palette.scrollTop = top;
+    return;
+  }
   s.palette.replaceChildren(
     el('div', { class: 'group-title' }, 'Units'),
     el('div', { class: 'armies' }, s.map.armies.map((a) => {
@@ -414,7 +449,7 @@ async function addArmy(s) {
 
 function drawPanel(s) {
   const items = selected(s);
-  s.panel.replaceChildren(...(items.length === 0 ? mapSettings(s) : items.length === 1 ? itemSettings(s, items[0]) : [el('div', { class: 'group-title' }, `${items.length} things selected`)]));
+  s.panel.replaceChildren(...(items.length === 0 ? (s.sheet ? photoSettings(s.sheet, s.tool, () => draw(s)) : mapSettings(s)) : items.length === 1 ? itemSettings(s, items[0]) : [el('div', { class: 'group-title' }, `${items.length} things selected`)]));
   if (!items.length) return;
   s.panel.append(el('div', { class: 'panel-actions' }, button('Duplicate', () => duplicate(s), { title: 'Ctrl+D' }),
     button('Bring to front', () => reorder(s, true)), button('Send to back', () => reorder(s, false)), button('Delete', () => removeSelected(s), { title: 'Delete key' })));
@@ -443,8 +478,8 @@ function itemSettings(s, i) {
   const number = (label, key, min, max) => field(label, control(s, i.id, { type: 'number', min: String(min), max: String(max), step: 'any', value: String(Math.round(i[key])) }, (o, v) => { o[key] = v; if (o.type === 'unit') s.last.unit = { w: o.w, h: o.h }; }));
   const range = (label, key, min, max, step = 1, after = () => {}) => field(label, control(s, i.id, { type: 'range', min: String(min), max: String(max), step: String(step), value: String(i[key] || 0) }, (o, v) => { o[key] = v; after(o); }));
 
-  if (['unit', 'building', 'text'].includes(i.type)) {
-    out.push(field(i.type === 'text' ? 'Text' : 'Name', control(s, i.id, { rows: '2', class: 'name-input', value: i.label || '' }, (o, v) => { o.label = v.replace(/\s+$/, ''); trackArrow(s, o); }, 'textarea'), 'Press Enter for a second line.'));
+  if (['unit', 'building', 'text', 'number'].includes(i.type)) {
+    out.push(field({ text: 'Text', number: 'Number' }[i.type] || 'Name', control(s, i.id, { rows: '2', class: 'name-input', value: i.label || '' }, (o, v) => { o.label = v.replace(/\s+$/, ''); trackArrow(s, o); }, 'textarea'), i.type !== 'number' && 'Press Enter for a second line.'));
   }
   if (i.type === 'unit') {
     out.push(field('Army', control(s, i.id, { value: i.army }, (o, v) => { o.army = v; }, 'select')));
@@ -463,7 +498,7 @@ function itemSettings(s, i) {
   if (kind.shape === 'arrow') out.push(range('Thickness', 'w', 3, 18), range('Curve', 'bend', -0.5, 0.5, 0.01));
   if (kind.shape === 'dot') out.push(range('Size', 'r', 8, 70));
   if (i.pts) out.push(el('p', { class: 'note' }, 'Drag the dots to reshape it. Double-click the shape to add a dot, or double-click a dot to remove it.'));
-  if (kind.color && !['objective'].includes(i.type)) out.push(field('Colour', control(s, i.id, { type: 'color', value: i.color || kind.color }, (o, v) => { o.color = v; })));
+  if ((kind.color && !['objective'].includes(i.type)) || (s.sheet && i.type === 'text')) out.push(field('Colour', control(s, i.id, { type: 'color', value: i.color || kind.color || '#000000' }, (o, v) => { o.color = v; })));
   return out;
 }
 
@@ -519,6 +554,7 @@ function pointerDown(s, e) {
   s.svg.setPointerCapture(e.pointerId);
   const from = toMap(s, e);
   const base = { from, to: from, start: { x: e.clientX, y: e.clientY }, moved: false };
+  if (s.tool?.brush) { startStroke(s, from, e); return; }
   if (s.tool) { s.drag = { ...base, kind: 'new', keep: e.shiftKey }; return; }
 
   const knob = e.target.closest('.knob');
@@ -539,8 +575,59 @@ function pointerDown(s, e) {
   drawPanel(s); draw(s);
 }
 
+/* ---------- erasing from a photo ---------- */
+
+function startStroke(s, from, e) {
+  if (s.sheet.busy) return;
+  s.stroke = { pts: [from], r: s.tool.type === 'pick' ? 0 : s.sheet.brush };
+  s.drag = { kind: 'brush', start: { x: e.clientX, y: e.clientY }, far: 0 };
+  draw(s);
+}
+
+// Makes the brush a step bigger (1) or smaller (-1). Returns false if no brush is in use.
+function resizeBrush(s, way) {
+  if (!s.tool?.brush || s.tool.type === 'pick') return false;
+  if (s.stroke) return true; // not halfway through a stroke
+  const by = Math.max(1, Math.round(s.sheet.brush * 0.12));
+  s.sheet.brush = clamp(s.sheet.brush + way * by, BRUSH_MIN, BRUSH_MAX);
+  drawPanel(s);
+  draw(s);
+  return true;
+}
+
+async function endStroke(s) {
+  const { stroke, tool } = s;
+  const loop = tool?.type === 'pick' && s.drag.far >= 8; // a shaky click is still a click
+  s.drag = null;
+  if (!tool?.brush) { s.stroke = null; draw(s); return; }
+  let state = null;
+  let trouble = '';
+  try {
+    if (tool.type === 'back') state = s.sheet.putBack(stroke);
+    else {
+      s.hint.textContent = 'Growing the ground back…';
+      s.box.classList.add('is-busy');
+      state = await s.sheet.erase(tool.type === 'pick' && !loop ? { click: stroke.pts[0] } : { stroke, loop });
+      if (!state && tool.type === 'pick') trouble = 'It is not clear what to erase there. Draw a line round it instead.';
+    }
+  } catch (err) { trouble = err.message; }
+  s.box.classList.remove('is-busy');
+  s.stroke = null;
+  if (!s.box.open) return; // closed while it was working
+  if (state) { s.map.clean = state; commit(s); }
+  drawHint(s);
+  if (trouble) { s.hint.textContent = trouble; s.hint.classList.add('is-error'); }
+  draw(s);
+}
+
 function pointerMove(s, e) {
   const d = s.drag;
+  if (s.tool?.brush && (!d || d.kind === 'brush')) {
+    s.hover = toMap(s, e, false);
+    if (d) { s.stroke.pts.push(toMap(s, e, false)); d.far = Math.max(d.far, Math.hypot(e.clientX - d.start.x, e.clientY - d.start.y)); }
+    draw(s);
+    return;
+  }
   if (!d || d.kind === 'place') return;
   d.to = toMap(s, e);
   if (!d.moved && Math.hypot(e.clientX - d.start.x, e.clientY - d.start.y) < 4) return;
@@ -622,12 +709,13 @@ function makeItem(s, d, { type, army } = s.tool) {
       if (type === 'unit') Object.assign(item, { army, label: '', side: item.y > map.height / 2 ? 'bottom' : 'top' });
       if (type === 'woods') item.trees = d.moved ? scatterTrees(item.w, item.h) : [{ x: 0, y: 0, r: round(17 + Math.random() * 5) }];
       return item;
-    case 'dot': return Object.assign(item, { x: round(to.x), y: round(to.y), r: kind.r, ...(type === 'text' ? { label: 'Label' } : {}) });
+    case 'dot': return Object.assign(item, { x: round(to.x), y: round(to.y), r: (s.sheet && kind.photoR) || kind.r, ...(type === 'text' ? { label: 'Label' } : {}),
+      ...(type === 'number' ? { label: String(1 + Math.max(0, ...map.items.filter((i) => i.type === 'number').map((i) => parseInt(i.label, 10) || 0))) } : {}) });
     case 'area': {
       const box = d.moved && w > 20 && h > 20 ? [mid.x, mid.y, w, h] : [from.x, from.y, 200, 140];
       return Object.assign(item, { pts: hillPoints(...box).map((p) => ({ x: round(p.x), y: round(p.y) })) });
     }
-    case 'arrow': return Object.assign(item, { x1: round(from.x), y1: round(from.y), x2: round(d.moved ? to.x : from.x), y2: round(d.moved ? to.y : from.y - 110), bend: type === 'move' ? 0.06 : 0, w: kind.w });
+    case 'arrow': return Object.assign(item, { x1: round(from.x), y1: round(from.y), x2: round(d.moved ? to.x : from.x), y2: round(d.moved ? to.y : from.y - 110), bend: ['move', 'charge'].includes(type) ? 0.06 : 0, w: kind.w });
     default: { // line
       let [a, b] = [from, to];
       if (!d.moved) [a, b] = type === 'wall' ? [{ x: from.x - 60, y: from.y }, { x: from.x + 60, y: from.y }] : [{ x: from.x, y: 0 }, { x: from.x, y: map.height }];
@@ -643,6 +731,7 @@ function makeItem(s, d, { type, army } = s.tool) {
 function pointerUp(s, e) {
   const d = s.drag;
   if (!d || d.kind === 'place') return;
+  if (d.kind === 'brush') { endStroke(s); return; }
   s.drag = null;
   if (d.kind === 'new') {
     if (d.preview) s.map.items.pop();
@@ -702,7 +791,7 @@ function keyDown(s, e) {
   if (key === 'escape') {
     e.preventDefault();
     if (typing) e.target.blur();
-    else if (s.endPlacing) s.endPlacing(); else if (s.drag) { s.drag = null; restore(s); } else if (s.tool) { s.tool = null; refresh(s); } else { s.sel.clear(); refresh(s); }
+    else if (s.endPlacing) s.endPlacing(); else if (s.drag) { s.drag = null; s.stroke = null; restore(s); } else if (s.tool) { s.tool = null; refresh(s); } else { s.sel.clear(); refresh(s); }
     return;
   }
   // Del also works from a slider, a list or an empty name box, where it has nothing else to do.
@@ -712,6 +801,8 @@ function keyDown(s, e) {
     removeSelected(s);
     return;
   }
+  const bigger = { ']': 1, '[': -1 }[e.key];
+  if (bigger && !ctrl && (!typing || e.target.matches('[type="range"]')) && resizeBrush(s, bigger)) { e.preventDefault(); return; }
   if (typing || s.drag) return;
   const nudge = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] }[key];
   if (ctrl && key === 'z') step(s, e.shiftKey ? 1 : -1);

@@ -1,12 +1,27 @@
 ﻿:root {
-  --paper: #fbf8ef;
-  --ink: #111;
-  --red: #c4161c;
-  --yellow: #f5c400;
-  --tint: #efe6cf;
-  --max-width: 1240px;
+  /* The original look. "Style" in the Battle Report Editor changes these for one report, in that report's own page. */
   --heading-font: Impact, "Arial Narrow Bold", "Arial Black", sans-serif;
   --body-font: "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+  --label-font: Arial, Helvetica, sans-serif;
+  --text-size: 1;
+  --heading-size: 1;
+  --heading-case: uppercase;
+  --phone-heading: 1;
+  --ink: #111111;
+  --title-ink: #ffffff;
+  --turn-ink: #ffffff;
+  --box-ink: #ffffff;
+  --result-ink: #ffffff;
+  --red: #c4161c;
+  --yellow: #f5c400;
+  --bar: #000000;
+  --paper: #fbf8ef;
+  --tint: #efe6cf;
+  --page: #d9d2c0;
+  --badge-ink: #000000;
+  --page-ink: #000000;
+  --line: #000000;
+  --max-width: 1240px;
 }
 
 * {
@@ -15,10 +30,10 @@
 
 body {
   margin: 0;
-  background: #d9d2c0;
+  background: var(--page);
   color: var(--ink);
   font-family: var(--body-font);
-  font-size: clamp(1rem, 0.9rem + 0.4vw, 1.2rem);
+  font-size: calc(clamp(1rem, 0.9rem + 0.4vw, 1.2rem) * var(--text-size));
   line-height: 1.5;
 }
 
@@ -34,8 +49,8 @@ body {
 
 /* Masthead */
 header {
-  background: #000;
-  color: #fff;
+  background: var(--bar);
+  color: var(--title-ink);
   padding: 1.2rem 2rem 1rem;
   border-bottom: 6px solid var(--yellow);
 }
@@ -44,17 +59,17 @@ h1 {
   margin: 0;
   font-family: var(--heading-font);
   font-weight: normal;
-  font-size: clamp(2.4rem, 7vw, 4.5rem);
+  font-size: calc(clamp(2.4rem, 7vw, 4.5rem) * var(--heading-size));
   line-height: 1;
-  text-transform: uppercase;
+  text-transform: var(--heading-case);
   letter-spacing: 0.03em;
 }
 
 h2 {
   font-family: var(--heading-font);
   font-weight: normal;
-  font-size: 2rem;
-  text-transform: uppercase;
+  font-size: calc(2rem * var(--heading-size));
+  text-transform: var(--heading-case);
   letter-spacing: 0.04em;
   margin: 0 0 0.6rem;
 }
@@ -71,7 +86,7 @@ h2 {
 .setup h2 {
   display: inline-block;
   background: var(--red);
-  color: #fff;
+  color: var(--box-ink);
   padding: 0.1rem 0.8rem;
   transform: skew(-8deg);
 }
@@ -113,7 +128,7 @@ img {
   align-items: start;
   margin: 2rem 2rem;
   padding-top: 1.5rem;
-  border-top: 2px solid #000;
+  border-top: 2px solid var(--line);
   counter-increment: turn;
 }
 
@@ -160,7 +175,7 @@ img {
   top: 0;
   left: 0;
   background: var(--yellow);
-  color: #000;
+  color: var(--badge-ink);
   font-family: var(--heading-font);
   font-size: 1.1rem;
   letter-spacing: 0.06em;
@@ -194,16 +209,16 @@ img {
   align-items: center;
   gap: 1rem;
   margin: 2.5rem 2rem 1.5rem;
-  background: #000;
-  color: #fff;
+  background: var(--bar);
+  color: var(--turn-ink);
   border: 3px solid #000;
   box-shadow: 5px 5px 0 var(--red);
   font-family: var(--heading-font);
   font-weight: normal;
-  font-size: clamp(1.3rem, 1rem + 1.5vw, 1.9rem);
+  font-size: calc(clamp(1.3rem, 1rem + 1.5vw, 1.9rem) * var(--heading-size));
   line-height: 1.25;
   letter-spacing: 0.04em;
-  text-transform: uppercase;
+  text-transform: var(--heading-case);
   counter-increment: round;
   counter-set: turn 0;
 }
@@ -214,7 +229,7 @@ img {
   align-self: stretch;
   padding: 0.25rem 0.8rem;
   background: var(--yellow);
-  color: #000;
+  color: var(--badge-ink);
 }
 
 .turn-heading ~ .turn .caption:not(.is-more)::before {
@@ -236,8 +251,8 @@ img {
 footer {
   margin: 2rem 2rem 0;
   padding: 1rem 1.5rem 1.2rem;
-  background: #000;
-  color: #fff;
+  background: var(--bar);
+  color: var(--result-ink);
   border-left: 12px solid var(--red);
 }
 
@@ -248,7 +263,7 @@ footer h2 {
 footer p {
   margin: 0;
   font-style: italic;
-  font-size: 1.15rem;
+  font-size: calc(1.15rem * var(--text-size));
 }
 
 footer p + p {
@@ -272,7 +287,7 @@ figure.map {
 
 .map-caption {
   margin: 0.5rem 0 0;
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--label-font);
   font-size: 0.8rem;
   font-weight: bold;
   text-transform: uppercase;
@@ -283,12 +298,12 @@ figure.map {
 .army-lists {
   margin: 2rem 2rem;
   padding-top: 1.5rem;
-  border-top: 2px solid #000;
+  border-top: 2px solid var(--line);
 }
 
 .army-lists h2 {
   display: inline-block;
-  background: #000;
+  background: var(--bar);
   color: var(--yellow);
   padding: 0.1rem 0.8rem;
   transform: skew(-8deg);
@@ -314,7 +329,7 @@ figure.map {
 .lists figcaption {
   margin-top: 0.6rem;
   text-align: center;
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--label-font);
   font-size: 0.8rem;
   font-weight: bold;
   text-transform: uppercase;
@@ -376,7 +391,7 @@ figure.map {
   }
 
   h1 {
-    font-size: 2.6rem;
+    font-size: calc(2.6rem * var(--heading-size));
   }
 }
 /* ---------- Site navigation ---------- */
@@ -386,14 +401,14 @@ figure.map {
   max-width: var(--max-width);
   margin: 1rem auto 0;
   padding: 0 1rem;
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--label-font);
   font-size: 0.9rem;
   font-weight: bold;
   text-transform: uppercase;
   letter-spacing: 0.08em;
 }
-.topnav a { color: #000; text-decoration: none; border-bottom: 3px solid var(--red); }
-.topnav a:hover { background: var(--yellow); }
+.topnav a { color: var(--page-ink); text-decoration: none; border-bottom: 3px solid var(--red); }
+.topnav a:hover { background: var(--yellow); color: var(--badge-ink); }
 
 /* Previous / next links at the bottom of each report */
 .pager {
@@ -401,14 +416,14 @@ figure.map {
   justify-content: space-between;
   gap: 1rem;
   margin: 1.5rem 2rem 0;
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--label-font);
   font-weight: bold;
   text-transform: uppercase;
   letter-spacing: 0.08em;
   font-size: 0.9rem;
 }
-.pager a { color: #000; text-decoration: none; border-bottom: 3px solid var(--red); padding-bottom: 2px; }
-.pager a:hover { background: var(--yellow); }
+.pager a { color: var(--ink); text-decoration: none; border-bottom: 3px solid var(--red); padding-bottom: 2px; }
+.pager a:hover { background: var(--yellow); color: var(--badge-ink); }
 .pager .all { margin: 0 auto; }
 .pager .prev { margin-right: auto; }
 .pager .next { margin-left: auto; }
@@ -416,7 +431,7 @@ figure.map {
 /* ---------- Home page (list of reports) ---------- */
 .tagline {
   margin: 0.4rem 0 0;
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--label-font);
   font-size: 0.9rem;
   font-weight: bold;
   letter-spacing: 0.25em;
@@ -441,10 +456,10 @@ figure.map {
 .card:hover { transform: translate(-2px, -2px); box-shadow: 7px 7px 0 var(--red); }
 .card img { border: 0; outline: 0; box-shadow: none; aspect-ratio: 4 / 3; object-fit: cover; }
 .card-text { padding: 0.8rem 1rem 1rem; }
-.card h2 { border: 0; margin: 0 0 0.3rem; font-size: 1.5rem; }
+.card h2 { border: 0; margin: 0 0 0.3rem; font-size: calc(1.5rem * var(--heading-size)); }
 .card .meta {
   margin: 0 0 0.5rem;
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--label-font);
   font-size: 0.8rem;
   font-weight: bold;
   text-transform: uppercase;
@@ -452,3 +467,29 @@ figure.map {
   color: var(--red);
 }
 .card p { margin: 0 0 0.4rem; }
+
+/* On small screens the paper fills the window, so the link at the top sits on it */
+@media (max-width: 900px) {
+  .topnav a { color: var(--ink); }
+}
+
+/* Very wide fonts are made smaller here, so a long word still fits a phone */
+@media (max-width: 480px) {
+  .setup h2 { font-size: calc(2rem * var(--heading-size) * var(--phone-heading)); }
+}
+
+/* ---------- Fonts kept in the fonts folder ---------- */
+/* A visitor only downloads the ones in use. They are free to use; see fonts/licences. */
+@font-face { font-family: "Almendra"; font-weight: 400; font-style: italic; font-display: swap; src: url("fonts/almendra-italic.woff2") format("woff2"); }
+@font-face { font-family: "Almendra"; font-weight: 700; font-style: italic; font-display: swap; src: url("fonts/almendra-bold-italic.woff2") format("woff2"); }
+@font-face { font-family: "Almendra"; font-weight: 400; font-style: normal; font-display: swap; src: url("fonts/almendra.woff2") format("woff2"); }
+@font-face { font-family: "Almendra"; font-weight: 700; font-style: normal; font-display: swap; src: url("fonts/almendra-bold.woff2") format("woff2"); }
+@font-face { font-family: "Audiowide"; font-weight: 400; font-style: normal; font-display: swap; src: url("fonts/audiowide.woff2") format("woff2"); }
+@font-face { font-family: "Black Ops One"; font-weight: 400; font-style: normal; font-display: swap; src: url("fonts/black-ops-one.woff2") format("woff2"); }
+@font-face { font-family: "Cinzel"; font-weight: 400 900; font-style: normal; font-display: swap; src: url("fonts/cinzel.woff2") format("woff2"); }
+@font-face { font-family: "Exo 2"; font-weight: 400 700; font-style: italic; font-display: swap; src: url("fonts/exo-2-italic.woff2") format("woff2"); }
+@font-face { font-family: "Exo 2"; font-weight: 400 700; font-style: normal; font-display: swap; src: url("fonts/exo-2.woff2") format("woff2"); }
+@font-face { font-family: "MedievalSharp"; font-weight: 400; font-style: normal; font-display: swap; src: url("fonts/medievalsharp.woff2") format("woff2"); }
+@font-face { font-family: "Orbitron"; font-weight: 400 900; font-style: normal; font-display: swap; src: url("fonts/orbitron.woff2") format("woff2"); }
+@font-face { font-family: "Pirata One"; font-weight: 400; font-style: normal; font-display: swap; src: url("fonts/pirata-one.woff2") format("woff2"); }
+@font-face { font-family: "Uncial Antiqua"; font-weight: 400; font-style: normal; font-display: swap; src: url("fonts/uncial-antiqua.woff2") format("woff2"); }

@@ -27,7 +27,19 @@ export const KINDS = {
   move: { name: 'Move arrow', layer: 'arrows', shape: 'arrow', color: '#c4161c', w: 9 },
   shoot: { name: 'Shooting arrow', layer: 'arrows', shape: 'arrow', color: '#1b1b1b', w: 6 },
   clash: { name: 'Clash', layer: 'clashes', shape: 'dot', r: 27 },
-  text: { name: 'Label', layer: 'labels', shape: 'dot', r: 11 },
+  text: { name: 'Label', layer: 'labels', shape: 'dot', r: 11, photoR: 18 },
+  // Only used on photos.
+  charge: { name: 'Charge', layer: 'arrows', shape: 'arrow', color: '#f07c00', w: 13 },
+  magic: { name: 'Magic', layer: 'arrows', shape: 'arrow', color: '#8a2be2', w: 6 },
+  rout: { name: 'Rout', layer: 'arrows', shape: 'arrow', color: '#ffffff', w: 7 },
+  swords: { name: 'Fight', layer: 'clashes', shape: 'dot', r: 24 },
+  strike: { name: 'Strike', layer: 'clashes', shape: 'dot', color: '#c4161c', r: 24 },
+  skull: { name: 'Losses', layer: 'clashes', shape: 'dot', color: '#ffffff', r: 20 },
+  dead: { name: 'Destroyed', layer: 'clashes', shape: 'dot', color: '#c4161c', r: 26 },
+  flag: { name: 'Routed', layer: 'clashes', shape: 'dot', color: '#ffffff', r: 24 },
+  shield: { name: 'Held firm', layer: 'clashes', shape: 'dot', color: '#2f6fcf', r: 20 },
+  ring: { name: 'Ring', layer: 'objectives', shape: 'box', round: true, color: '#ffd400', w: 110, h: 64 },
+  number: { name: 'Number', layer: 'labels', shape: 'dot', color: '#ffd400', r: 14 },
 };
 
 const ARMIES = [['High Elves', '#2f6fcf'], ['Skaven', '#8a5a2b'], ['Orcs', '#3f8f3a'], ['Undead', '#7a4fa8']];
@@ -59,10 +71,10 @@ export function halfExtent({ w, h, rot = 0 }) {
   return { x: (w * c + h * s) / 2, y: (w * s + h * c) / 2 };
 }
 
-function textLines(label, x, y, { size = 11, anchor = 'middle', fill = '#000000', outline = true, bold = true } = {}) {
+function textLines(label, x, y, { size = 11, anchor = 'middle', fill = '#000000', outline = true, bold = true, halo = '#ffffff' } = {}) {
   const lines = label.split('\n');
   const step = size * 1.25;
-  const style = `font-family="${FONT}" font-size="${size}"${bold ? ' font-weight="bold"' : ''} text-anchor="${anchor}" fill="${fill}"${outline ? ' stroke="#ffffff" stroke-width="3" stroke-linejoin="round" paint-order="stroke"' : ''}`;
+  const style = `font-family="${FONT}" font-size="${size}"${bold ? ' font-weight="bold"' : ''} text-anchor="${anchor}" fill="${fill}"${outline ? ` stroke="${halo}" stroke-width="${n(Math.max(3, size / 6))}" stroke-linejoin="round" paint-order="stroke"` : ''}`;
   return `<text ${style}>${lines.map((l, i) => `<tspan x="${n(x)}" y="${n(y + i * step)}">${xml(l)}</tspan>`).join('')}</text>`;
 }
 
@@ -118,6 +130,62 @@ function star({ x, y, r }) {
   return `<polygon points="${pts.join(' ')}" fill="#ffd400" stroke="#c4161c" stroke-width="${n(r * 0.085)}" stroke-linejoin="round"/>`;
 }
 
+/* ---------- marks for photos ---------- */
+
+// Photos are busy, so marks there have an edge in black or white, whichever stands out.
+const halo = (color) => { const [r, g, b] = [1, 3, 5].map((k) => parseInt(color.slice(k, k + 2), 16)); return r * 0.3 + g * 0.59 + b * 0.11 > 150 ? '#1b1b1b' : '#ffffff'; };
+
+function photoArrow(i, color) {
+  const c = arrowControl(i);
+  const reach = Math.hypot(i.x2 - c.x, i.y2 - c.y) || 1;
+  const head = Math.min((i.type === 'charge' ? 2.6 : 3.5) * i.w, reach * 0.9);
+  const half = (i.type === 'charge' ? 1.5 : 1.85) * i.w;
+  const [dx, dy] = [(i.x2 - c.x) / reach, (i.y2 - c.y) / reach];
+  const [bx, by] = [i.x2 - dx * head, i.y2 - dy * head];
+  const STEPS = 60;
+  const length = Math.hypot(bx - i.x1, by - i.y1);
+  const at = (t) => { // a point on the curve, and the direction square to it
+    const u = 1 - t;
+    const [x, y] = [u * u * i.x1 + 2 * u * t * c.x + t * t * bx, u * u * i.y1 + 2 * u * t * c.y + t * t * by];
+    const [tx, ty] = [u * (c.x - i.x1) + t * (bx - c.x), u * (c.y - i.y1) + t * (by - c.y)];
+    const len = Math.hypot(tx, ty) || 1;
+    return { x, y, nx: -ty / len, ny: tx / len };
+  };
+  const off = (t, d) => { const p = at(t); return `${n(p.x + p.nx * d)},${n(p.y + p.ny * d)}`; };
+  const steps = Array.from({ length: STEPS + 1 }, (_, k) => k / STEPS);
+  let body;
+  if (i.type === 'charge') { // widens towards the target
+    const side = (s) => steps.map((t) => off(t, s * i.w * (0.2 + 0.55 * t)));
+    body = { d: `M${[...side(1), ...side(-1).reverse()].join(' L')} Z`, solid: true };
+  } else if (i.type === 'rout') { // runs away in waves, straightening out at the head
+    const waves = Math.max(1, Math.round(length / (i.w * 6)));
+    body = { d: `M${steps.map((t) => off(t, Math.sin(t * waves * Math.PI * 2) * i.w * 1.2)).join(' L')}` };
+  } else if (i.type === 'magic') { // lightning
+    const zigs = Math.max(3, Math.round(length / (i.w * 3.4)));
+    body = { d: `M${Array.from({ length: zigs + 1 }, (_, k) => off(k / zigs, k === 0 || k === zigs ? 0 : (k % 2 ? 1 : -1) * i.w * 1.5)).join(' L')}` };
+  } else body = { d: `M${steps.map((t) => off(t, 0)).join(' L')}`, dash: i.type === 'shoot' ? ` stroke-dasharray="${n(i.w * 2.3)} ${n(i.w * 1.6)}"` : '' };
+  const tip = `M${n(i.x2)},${n(i.y2)} L${n(bx - dy * half)},${n(by + dx * half)} L${n(bx + dy * half)},${n(by - dx * half)} Z`;
+  const edge = halo(color);
+  const line = (stroke, w, dash = '') => `<path d="${body.d}" fill="${body.solid ? stroke : 'none'}" stroke="${stroke}" stroke-width="${n(w)}" stroke-linejoin="round"${dash}/>`;
+  return line(edge, body.solid ? 5 : i.w + 5) + `<path d="${tip}" fill="${edge}" stroke="${edge}" stroke-width="5" stroke-linejoin="round"/>`
+    + line(color, body.solid ? 0 : i.w, body.dash) + `<path d="${tip}" fill="${color}" stroke="${color}" stroke-width="0.5"/>`;
+}
+
+// Each marker is drawn in a square from -1 to 1 and enlarged to its size.
+const MARKERS = {
+  swords: () => [-1, 1].map((s) => `<g transform="scale(${s} 1) rotate(45)"><path d="M-0.1,0.42 V-0.95 L0,-1.15 L0.1,-0.95 V0.42 Z" fill="#eef1f4" stroke="#1b1b1b" stroke-width="0.09" stroke-linejoin="round"/>
+    <path d="M-0.32,0.42 H0.32 V0.56 H-0.32 Z M-0.08,0.56 H0.08 V0.95 H-0.08 Z" fill="#d9a520" stroke="#1b1b1b" stroke-width="0.08" stroke-linejoin="round"/></g>`).join(''),
+  strike: (c, e) => `<g fill="${c}" stroke="${e}" stroke-width="0.12" stroke-linejoin="round" paint-order="stroke">${[-0.55, 0, 0.55].map((x, k) => `<path d="M${x + 0.42},${k === 1 ? -1 : -0.8} Q${x + 0.2},0 ${x - 0.42},${k === 1 ? 1 : 0.8} Q${x - 0.18},-0.1 ${x + 0.42},${k === 1 ? -1 : -0.8} Z"/>`).join('')}</g>`,
+  skull: (c, e) => `<path d="M0,-1 C0.62,-1 0.92,-0.6 0.92,-0.12 C0.92,0.22 0.75,0.42 0.52,0.52 V0.88 Q0.52,1 0.4,1 H-0.4 Q-0.52,1 -0.52,0.88 V0.52 C-0.75,0.42 -0.92,0.22 -0.92,-0.12 C-0.92,-0.6 -0.62,-1 0,-1 Z" fill="${c}" stroke="${e}" stroke-width="0.13" stroke-linejoin="round"/>
+    <g fill="${e}"><ellipse cx="-0.38" cy="-0.05" rx="0.25" ry="0.27"/><ellipse cx="0.38" cy="-0.05" rx="0.25" ry="0.27"/><path d="M0,0.2 L0.13,0.46 H-0.13 Z"/></g>
+    <path d="M-0.2,0.68 V0.98 M0.2,0.68 V0.98" stroke="${e}" stroke-width="0.09"/>`,
+  dead: (c, e) => [[e, 0.56], [c, 0.34]].map(([color, w]) => `<path d="M-0.72,-0.72 L0.72,0.72 M0.72,-0.72 L-0.72,0.72" stroke="${color}" stroke-width="${w}" stroke-linecap="round"/>`).join(''),
+  flag: (c, e) => `<path d="M-0.6,1 V-1" stroke="#1b1b1b" stroke-width="0.26" stroke-linecap="round"/><path d="M-0.6,1 V-1" stroke="#b98a4a" stroke-width="0.12" stroke-linecap="round"/>
+    <path d="M-0.5,-0.95 Q-0.1,-1.15 0.25,-0.92 T0.95,-0.92 V0.05 Q0.6,0.25 0.25,0.05 T-0.5,0.05 Z" fill="${c}" stroke="${e}" stroke-width="0.1" stroke-linejoin="round"/>`,
+  shield: (c, e) => `<path d="M0,-1 Q0.4,-0.78 0.85,-0.78 V0 Q0.8,0.68 0,1.05 Q-0.8,0.68 -0.85,0 V-0.78 Q-0.4,-0.78 0,-1 Z" fill="${c}" stroke="#1b1b1b" stroke-width="0.32" stroke-linejoin="round"/>
+    <path d="M0,-1 Q0.4,-0.78 0.85,-0.78 V0 Q0.8,0.68 0,1.05 Q-0.8,0.68 -0.85,0 V-0.78 Q-0.4,-0.78 0,-1 Z M0,-0.62 V0.66 M-0.5,-0.1 H0.5" fill="${c}" stroke="${e}" stroke-width="0.16" stroke-linejoin="round"/>`,
+};
+
 export function drawItem(i, map) {
   const kind = KINDS[i.type];
   const color = i.color || kind.color;
@@ -140,9 +208,15 @@ export function drawItem(i, map) {
     case 'river': return `<path d="${linePath(i)}" fill="none" stroke="${kind.edge}" stroke-width="${n(i.w + 2)}"/><path d="${linePath(i)}" fill="none" stroke="${color}" stroke-width="${n(i.w - 2)}"/>`;
     case 'road': case 'wall': return `<path d="${linePath(i)}" fill="none" stroke="${color}" stroke-width="${n(i.w)}" stroke-linejoin="round" stroke-linecap="round"/>`;
     case 'objective': return `<circle cx="${n(i.x)}" cy="${n(i.y)}" r="${n(i.r)}" fill="${color}"/>`;
-    case 'move': case 'shoot': return arrow(i, color);
+    case 'charge': case 'magic': case 'rout': return photoArrow(i, color);
+    case 'move': case 'shoot': return (map.photo ? photoArrow : arrow)(i, color);
+    case 'swords': case 'strike': case 'skull': case 'dead': case 'flag': case 'shield':
+      return `<g transform="translate(${n(i.x)} ${n(i.y)}) scale(${n(i.r)})">${MARKERS[i.type](color, color && halo(color))}<circle r="1" fill="transparent"/></g>`;
+    case 'ring': return [[halo(color), 8], [color, 4.5]].map(([c, w]) => `<ellipse cx="${n(i.x)}" cy="${n(i.y)}" rx="${n(i.w / 2)}" ry="${n(i.h / 2)}" fill="none" stroke="${c}" stroke-width="${w}"${turn}/>`).join('');
+    case 'number': return `<circle cx="${n(i.x)}" cy="${n(i.y)}" r="${n(i.r)}" fill="${color}" stroke="#1b1b1b" stroke-width="${n(i.r * 0.16)}"/>`
+      + textLines(i.label || '', i.x, i.y + i.r * 0.42, { size: i.r * (i.label?.length > 2 ? 0.85 : 1.2), outline: false, fill: halo(color) });
     case 'clash': return star(i);
-    case 'text': return textLines(i.label || 'Label', i.x, i.y + i.r * 0.35, { size: i.r });
+    case 'text': return textLines(i.label || 'Label', i.x, i.y + i.r * 0.35, { size: i.r, ...(i.color ? { fill: i.color, halo: halo(i.color) } : {}) });
     default: return '';
   }
 }
@@ -160,6 +234,9 @@ ${layerItems(map, layer).map((i) => `    <g>${drawItem(i, map)}</g>\n`).join('')
 </svg>
 `;
 }
+
+// Only the marks, to lay over a photo.
+export const marksSvg = (map) => `<svg xmlns="http://www.w3.org/2000/svg" width="${map.width}" height="${map.height}" viewBox="0 0 ${map.width} ${map.height}">${LAYERS.map((layer) => layerItems(map, layer).map((i) => drawItem(i, map)).join('')).join('')}</svg>`;
 
 // Returns the PNG as base64.
 export async function mapPng(map, svg = mapSvg(map)) {

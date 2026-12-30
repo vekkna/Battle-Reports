@@ -99,11 +99,3 @@ export function openCropper(img, start) {
       start && button('Use the whole picture', () => close({ whole: true })), el('span', { class: 'spacer' }),
       button('Cancel', () => close()), button('Crop', () => finish(close), { class: 'btn is-primary' }))], { wide: true });
 }
-
-// Cuts the crop out of the picture.
-export function cutOut(img, [x, y, w, h], type, quality) {
-  const { naturalWidth: W, naturalHeight: H } = img;
-  const canvas = el('canvas', { width: Math.max(1, Math.round(w * W)), height: Math.max(1, Math.round(h * H)) });
-  canvas.getContext('2d').drawImage(img, Math.round(x * W), Math.round(y * H), canvas.width, canvas.height, 0, 0, canvas.width, canvas.height);
-  return new Promise((resolve) => { canvas.toBlob(resolve, type, quality); });
-}

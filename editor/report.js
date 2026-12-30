@@ -63,11 +63,18 @@ export const readLine = (el) => el.textContent.replace(/\s+/g, ' ').trim();
 
 export const listAlt = (name) => (name ? `Army list: ${name}` : 'Army list');
 // A cropped picture remembers its original: data-crop="left top width height images/original.jpg".
+// One with marks or erased parts also keeps those: data-clean is the whole photo after erasing, data-marks the arrows and
+// so on, placed in pixels of the original. Its data-crop is then "0 0 1 1 images/original.jpg" if it is not cropped.
 function photo(img) {
   const crop = (img.getAttribute('data-crop') || '').match(/^([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) (\S.*)$/);
+  let marks;
+  try { marks = JSON.parse(img.getAttribute('data-marks')); } catch { /* damaged: show the photo as it is */ }
+  const clean = img.getAttribute('data-clean');
   return {
     src: img.getAttribute('src') || '', alt: img.getAttribute('alt') || '',
     ...(crop ? { crop: { box: crop.slice(1, 5).map(Number), from: crop[5] } } : {}),
+    ...(crop && clean ? { clean } : {}),
+    ...(crop && Array.isArray(marks) && marks.length ? { marks } : {}),
   };
 }
 
@@ -103,6 +110,16 @@ function readBlock(el) {
   return makeBlock('raw', { html: el.outerHTML }); // hand-written extras are kept exactly as they are
 }
 
+// A report's own fonts and colours are kept in its head, as settings that replace the ones at the top of style.css.
+const STYLE = /    <style id="report-style">[\s\S]*?<\/style>\n/;
+const isSetting = ([name, value]) => /^--[a-z-]+$/.test(name) && /^[\w\s#.,"%-]{1,200}$/.test(value);
+const readStyle = (head) => Object.fromEntries([...(head.match(STYLE)?.[0] || '').matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]).filter(isSetting));
+function writeStyle(head, style) {
+  const lines = Object.entries(style).filter(isSetting).map(([name, value]) => `        ${name}: ${value};\n`);
+  const block = lines.length ? `    <style id="report-style">\n      :root {\n${lines.join('')}      }\n    </style>\n` : '';
+  return head.replace(STYLE, '').replace(/^[ \t]*<\/head>/m, (end) => block + end);
+}
+
 export function parseReport(html) {
   const text = html.replace(/\r\n/g, '\n');
   const start = text.indexOf('<main class="report">');
@@ -112,7 +129,7 @@ export function parseReport(html) {
   const report = {
     before: text.slice(0, start), after: text.slice(end), crlf: html.includes('\r\n'),
     pager: pager ? pager[0] : '<nav class="pager">\n      </nav>',
-    title: '', blocks: [],
+    title: '', style: readStyle(text.slice(0, start)), blocks: [],
   };
   for (const el of main.children) {
     if (el.matches('header') && !report.title) report.title = readLine(el.querySelector('h1') || el);
@@ -133,7 +150,7 @@ function wrap(html, indent) {
   return [...lines, line].join('\n').replace(/\u0001/g, ' ');
 }
 
-const imgTag = ({ src, alt, crop }, indent) => `${' '.repeat(indent)}<img src="${escapeAttr(src)}" alt="${escapeAttr(alt)}"${crop ? ` data-crop="${escapeAttr([...crop.box, crop.from].join(' '))}"` : ''}>`;
+const imgTag = ({ src, alt, crop, clean, marks }, indent) => `${' '.repeat(indent)}<img src="${escapeAttr(src)}" alt="${escapeAttr(alt)}"${crop ? ` data-crop="${escapeAttr([...crop.box, crop.from].join(' '))}"` : ''}${clean ? ` data-clean="${escapeAttr(clean)}"` : ''}${marks?.length ? ` data-marks="${escapeAttr(JSON.stringify(marks))}"` : ''}>`;
 const paragraphs = (text, indent, open = '<p>') => (text.length ? text : ['']).map((t) => wrap(`${open}${t}</p>`, indent));
 
 function writeBeat({ photos, text }, indent, isFirst) {
@@ -171,7 +188,7 @@ function writeBlock(b) {
 export function writeReport(report) {
   const title = wrap(escapeText(report.title), 0).replace(/\n\s*/g, ' ');
   const html = [
-    report.before.replace(/<title>[\s\S]*?<\/title>/, () => `<title>${title}</title>`) + '<main class="report">',
+    writeStyle(report.before, report.style).replace(/<title>[\s\S]*?<\/title>/, () => `<title>${title}</title>`) + '<main class="report">',
     '      <header>', `        <h1>${title}</h1>`, '      </header>',
     ...report.blocks.flatMap(writeBlock),
     `      ${report.pager}`,
