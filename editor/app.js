@@ -1,7 +1,9 @@
 import { api, button, dialog, el, field, pickFiles, toast } from './ui.js';
 import { listAlt, makeBeat, makeBlock, parseReport, photosOf, plainText, readLine, readParagraphs, textOf, writeReport } from './report.js';
 import { openCropper } from './crop.js';
+import { arrange, forget, frameOf, layOut, limitsOf, openPlacer, setPlace, shareOf, zoneMap } from './place.js';
 import { canvasOf, drawPhoto, toBlob, WHOLE } from './photo.js';
+import { publish, SITE } from './publish.js';
 import { closeStyler, openStyler, showStyle } from './style.js';
 import { apply, locate, marked, reportSlots, sameWords, unpack } from '../suggest/changes.js';
 import { blankMap, carryOn, importSvg, openMapEditor, openPhotoEditor, standing } from './map.js';
@@ -9,7 +11,6 @@ import { blankMap, carryOn, importSvg, openMapEditor, openPhotoEditor, standing 
 const app = document.getElementById('app');
 const MAX_SIDE = 1600; // photos are shrunk to this many pixels on the long side
 const SAVE_DELAY = 800;
-const SITE = 'https://vekkna.github.io/Battle-Reports/'; // where the finished site is published
 
 let doc = null; // the open report: { id, hash, card, report, page, outline, status, dirty, timer, saving, stamp }
 
@@ -22,7 +23,8 @@ async function showHome() {
   const reports = (await api('GET', 'reports')).reverse();
   app.replaceChildren(el('main', { class: 'report home' },
     el('header', {}, el('h1', {}, 'The War Garage'), el('p', { class: 'tagline' }, 'Battle Report Editor')),
-    el('div', { class: 'home-actions' }, button('New battle report', newReport, { class: 'btn is-primary is-large' })),
+    el('div', { class: 'home-actions' }, button('New battle report', newReport, { class: 'btn is-primary is-large' }), ' ',
+      button('Publish', () => publish(), { class: 'btn is-large', title: 'Put your changes on the public site' })),
     el('section', { class: 'cards' }, reports.map((r) => el('a', { class: 'card', href: `#/${r.id}` },
       r.image ? el('img', { src: `/reports/${r.id}/${r.image}`, alt: '' }) : el('div', { class: 'card-blank' }, 'No photo yet'),
       el('div', { class: 'card-text' },
@@ -53,10 +55,17 @@ async function openReport(id) {
       button('Home page card', editCard),
       button('Style', () => openStyler(doc.report.style, (style) => { doc.report.style = style; changed(); }), { title: 'Change the fonts and colours of this report' }),
       button('Corrections', () => guard(corrections()), { title: 'Let friends suggest changes to the text, and review what they send you' }),
-      button('Preview', async () => { const tab = window.open('', '_blank'); await save(); if (tab) tab.location = `/reports/${doc.id}/index.html`; }, { class: 'btn is-primary' })),
+      button('Preview', async () => { const tab = window.open('', '_blank'); await save(); if (tab) tab.location = `/reports/${doc.id}/index.html`; }, { title: 'See the finished page on this computer' }),
+      button('Publish', () => guard(publishReport()), { class: 'btn is-primary', title: 'Put your changes on the public site' })),
     el('div', { class: 'workspace' }, doc.outline, doc.page));
   render();
   window.scrollTo(0, 0);
+}
+
+async function publishReport() {
+  if (!await closeStyler()) return;
+  await save();
+  if (!doc.dirty) await publish(doc.id); // if it could not be saved, that message is already showing
 }
 
 function changed() {
@@ -160,16 +169,25 @@ function endIndex() {
   return at < 0 ? doc.report.blocks.length : at;
 }
 
-async function addPhotos(block, files) {
+// `spot` is where in a move the photos go: { beat, zone }. Without it, each one is added below with its own text.
+async function addPhotos(block, files, spot) {
   if (block.type === 'lists') { await addLists(block, files); return; }
   await upload(files, (photo) => {
     photo.alt = block.type === 'setup' ? 'The battlefield at the start of the game' : `Battle scene ${moveNumber(indexOf(block))}`;
-    if (block.beats) { // each new photo gets its own text beside it
+    if (spot?.zone === 'own' && spot.beat.photos.length) {
+      const own = makeBeat([photo]);
+      block.beats.splice(block.beats.indexOf(spot.beat) + 1, 0, own);
+      spot.beat = own;
+    } else if (spot && spot.zone !== 'own' && block.beats.includes(spot.beat)) {
+      spot.beat.photos.push(photo);
+      setPlace(spot.beat, photo, spot.zone, usualSide(block));
+    } else if (block.beats) { // each new photo gets its own text beside it
       const waiting = block.beats.find((beat) => !beat.photos.length);
       if (waiting) waiting.photos.push(photo); else block.beats.push(makeBeat([photo]));
     } else block.photos.push(photo);
     render();
     changed();
+    if (spot?.beat.photos.includes(photo)) guard(fillGap(spot.beat, photo));
   });
 }
 
@@ -554,30 +572,161 @@ function shot(block, holder, photo) {
     const gone = block.beats?.length > 1 && !photos.length && !holder.text.length;
     if (gone) block.beats.splice(b, 1);
     redraw();
-    toast('Photo removed.', { action: 'Undo', onaction: () => { photos.splice(n, 0, photo); if (gone) block.beats.splice(b, 0, holder); redraw(); } });
+    toast('Photo removed.', { action: 'Undo', onaction: () => { holder.photos.splice(n, 0, photo); if (gone) block.beats.splice(b, 0, holder); if (block.beats) arrange(holder); redraw(); } });
   };
   const replace = async () => {
     await upload((await pickFiles(false)).slice(0, 1), ({ src }) => { setPicture(photo, { src }); redraw(); });
   };
+  const up = () => { [photos[n - 1], photos[n]] = [photos[n], photos[n - 1]]; redraw(); };
+  const node = el('div', { class: 'shot', draggable: !!block.beats, style: photo.w && photo.place ? `--w: ${photo.w}` : undefined }, el('img', { src: pictureUrl(photo.src), alt: photo.alt }),
+    el('div', { class: 'tools' }, button('Edit photo', () => guard(editPhoto(photo)), { class: 'btn is-primary', title: 'Draw arrows, strikes and routs on the photo, or erase cards' }), cropButton(photo), button('Replace', replace), button('Describe', () => describe(photo)),
+      block.beats ? button('Place', () => placePhoto(block, photo), { title: 'Choose where this photo sits and how big it is. You can also drag the photo.' })
+        : n > 0 && button('Move up', up, { title: 'Swap with the photo above' }),
+      button('Remove', drop)));
+  shots.set(photo, node);
+  if (block.beats) {
+    node.addEventListener('dragstart', (e) => { doc.carrying = { block, photo }; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', ''); });
+    node.addEventListener('dragend', () => { if (doc) doc.carrying = null; clearMarks(); });
+  }
+  return node;
+}
+
+/* ---------- where photos sit in a move ---------- */
+
+const shots = new WeakMap(); // each photo's place on the page
+const beatOf = (block, photo) => block.beats.find((beat) => beat.photos.includes(photo));
+// The side a move's photos are on unless they are moved: it swaps with each section, as in style.css.
+const usualSide = (block) => (doc.report.blocks.filter((b) => b.type === 'setup' || b.type === 'turn').indexOf(block) % 2 ? 'left' : 'right');
+
+// What else can be done with a photo: change its order, or which text it goes with.
+function photoMoves(block, photo) {
+  const redraw = () => { render(); changed(); };
+  const beat = beatOf(block, photo);
+  const b = block.beats.indexOf(beat);
+  const { photos } = beat;
+  const n = photos.indexOf(photo);
+  const parts = layOut(beat);
+  const group = [parts.main, parts.end, parts.over, parts.under, parts.wide].find((list) => list.includes(photo));
+  const at = group.indexOf(photo);
+  const swap = () => { [photos[n - 1], photos[n]] = [photos[n], photos[n - 1]]; redraw(); };
   // A photo that has its own text takes the text with it.
-  const up = () => {
-    const [list, at] = n > 0 ? [photos, n] : [block.beats, b];
-    [list[at - 1], list[at]] = [list[at], list[at - 1]];
+  const swapBeats = () => { [block.beats[b - 1], block.beats[b]] = [beat, block.beats[b - 1]]; redraw(); };
+  const split = () => {
+    const taken = group === parts.main && at > 0 ? group.slice(at) : [photo];
+    beat.photos = photos.filter((p) => !taken.includes(p));
+    block.beats.splice(b + 1, 0, makeBeat(taken.map(forget)));
     redraw();
+    focusBeat(block, b + 1);
   };
-  const split = () => { block.beats.splice(b + 1, 0, makeBeat(photos.splice(n))); redraw(); focusBeat(block, b + 1); };
   const share = () => {
-    block.beats[b - 1].photos.push(...photos);
-    block.beats[b - 1].text.push(...holder.text);
+    const above = block.beats[b - 1];
+    above.photos.push(...photos);
+    above.text.push(...beat.text);
+    arrange(above);
     block.beats.splice(b, 1);
     redraw();
   };
-  return el('div', { class: 'shot' }, el('img', { src: pictureUrl(photo.src), alt: photo.alt }),
-    el('div', { class: 'tools' }, button('Edit photo', () => guard(editPhoto(photo)), { class: 'btn is-primary', title: 'Draw arrows, strikes and routs on the photo, or erase cards' }), cropButton(photo), button('Replace', replace), button('Describe', () => describe(photo)),
-      (n > 0 || b > 0) && button('Move up', up, { title: n > 0 ? 'Swap with the photo above' : 'Swap with the photo above. The text beside it moves too.' }),
-      n > 0 && block.beats && button('Give it its own text', split, { title: 'Starts a separate piece of text that stays beside this photo' }),
-      n === 0 && b > 0 && button('Share the text above', share, { title: 'Joins this photo and its text to the one above' }),
-      button('Remove', drop)));
+  const first = n === 0 && b > 0;
+  return [
+    at > 0 && ['Move earlier', swap, 'Swap with the photo before it'],
+    first && ['Move up', swapBeats, 'Swap with the photo above. The text beside it moves too.'],
+    photos.length > 1 && ['Give it its own text', split, 'Starts a separate piece of text that stays beside this photo'],
+    first && ['Share the text above', share, 'Joins this photo and its text to the one above'],
+  ].filter(Boolean);
+}
+
+function placePhoto(block, photo) {
+  const current = doc;
+  const beat = beatOf(block, photo);
+  const side = () => photo.place || usualSide(block);
+  const isBeside = () => ['left', 'right'].includes(side());
+  const redraw = () => { if (doc !== current) return; render(); changed(); };
+  openPlacer({
+    shot: () => shots.get(photo), side,
+    place: async (name) => { setPlace(beat, photo, name, usualSide(block)); redraw(); await fillGap(beat, photo); },
+    fill: () => (gapRow(beat, photo) ? () => fillGap(beat, photo) : null),
+    limits: () => limitsOf(beat, photo),
+    size: () => {
+      const node = shots.get(photo);
+      return photo.w || node.offsetWidth / (isBeside() ? node.closest('.beat') : node.parentNode).offsetWidth;
+    },
+    resize: (w) => {
+      const { main, end } = layOut(beat);
+      for (const p of [main, end].find((list) => list.includes(photo)) || [photo]) p.w = w;
+      showSizes(beat, shots.get(photo).closest('.beat'));
+      changed();
+    },
+    reset: () => {
+      const column = layOut(beat).main; // photos stacked beside the text go back together
+      for (const p of column.includes(photo) ? column : [photo]) forget(p);
+      arrange(beat);
+      redraw();
+    },
+    extras: () => photoMoves(block, photo),
+  });
+}
+
+// The photos above or under the text that this photo is among, if there is a photo beside them to line up with.
+function gapRow(beat, photo) {
+  const { main, over, under } = layOut(beat);
+  return (main.length > 0 && [over, under].find((row) => row.includes(photo))) || null;
+}
+
+// Sizes a row of photos above or under the text to one height, so that it ends level with the photo beside it.
+async function fillGap(beat, photo) {
+  const current = doc;
+  const row = gapRow(beat, photo);
+  if (!row) return;
+  await Promise.all(row.concat(layOut(beat).main, layOut(beat).end, layOut(beat).over, layOut(beat).under).map((p) => shots.get(p).querySelector('img').decode().catch(() => {})));
+  const nodes = row.map((p) => shots.get(p));
+  const node = nodes[0].closest('.beat');
+  if (doc !== current || !node || gapRow(beat, photo)?.length !== row.length) return; // it has been moved again since
+  const [EDGE, GAP] = [10, parseFloat(getComputedStyle(nodes[0].parentNode).columnGap)]; // the photo's white border, both sides together
+  const shapes = nodes.map((n) => { const img = n.querySelector('img'); return img.naturalWidth / img.naturalHeight || 1.5; });
+  const sum = shapes.reduce((a, b) => a + b, 0);
+  const box = node.querySelector('.caption');
+  // Measure it at the size of the finished page, where the page is a little wider and the box for the text has no padding.
+  const page = getComputedStyle(doc.page);
+  const turn = getComputedStyle(node.parentNode);
+  node.style.width = `${parseFloat(page.maxWidth) - parseFloat(turn.marginLeft) - parseFloat(turn.marginRight)}px`;
+  box.style.paddingInline = '0';
+  const words = box.lastElementChild.getBoundingClientRect().bottom - box.getBoundingClientRect().top + parseFloat(getComputedStyle(box.lastElementChild).marginBottom);
+  const other = [...node.querySelectorAll('.is-over, .is-under')].find((n) => n !== nodes[0].parentNode);
+  const beside = Math.max(...[...node.querySelectorAll(':scope > .photos:not(.is-wide)')].map((n) => n.offsetHeight));
+  const room = beside - words - GAP - (other ? other.offsetHeight + GAP : 0) - EDGE;
+  const width = nodes[0].parentNode.clientWidth;
+  box.style.paddingInline = '';
+  const widest = (width - GAP * (row.length - 1) - EDGE * row.length) / sum;
+  const height = room < 90 ? widest : Math.min(room, widest); // no gap to speak of: use the whole width
+  row.forEach((p, i) => { p.w = Math.max(0.15, Math.min(1, Math.floor(100 * ((height * shapes[i] + EDGE + GAP) / (width + GAP))) / 100)); });
+  showSizes(beat, node);
+  changed();
+}
+
+// Updates the sizes on the page without redrawing it, so the slider moves smoothly.
+function showSizes(beat, node) {
+  node.setAttribute('style', frameOf(beat).style);
+  const { over, under, wide } = layOut(beat);
+  for (const row of [over, under, wide]) {
+    for (const p of row) if (p.w) shots.get(p).style.setProperty('--w', p.w); else shots.get(p).style.removeProperty('--w');
+    if (row.length) shots.get(row[0]).parentNode.style.setProperty('--each', shareOf(row));
+  }
+}
+
+// A photo was dropped on one of the places shown over a move.
+function dropPhoto({ block: from, photo }, block, beat, zone) {
+  const source = beatOf(from, photo);
+  if (!source) return;
+  source.photos.splice(source.photos.indexOf(photo), 1);
+  if (zone === 'own') block.beats.splice(block.beats.indexOf(beat) + 1, 0, makeBeat([forget(photo)]));
+  else {
+    beat.photos.push(photo);
+    setPlace(beat, photo, zone, usualSide(block));
+  }
+  if (!source.photos.length && !source.text.length && from.beats.length > 1) from.beats.splice(from.beats.indexOf(source), 1);
+  render();
+  changed();
+  guard(fillGap(beat, photo).then(() => shots.get(photo)?.scrollIntoView({ block: 'nearest' })));
 }
 
 /* ---------- text that belongs to a photo ---------- */
@@ -591,7 +740,7 @@ function focusBeat(block, b) {
 }
 
 // Whether there is a photo below for the text to go beside.
-const hasNext = (block, beat) => beat.photos.length > 1 || block.beats.indexOf(beat) < block.beats.length - 1;
+const hasNext = (block, beat) => layOut(beat).main.length > 1 || block.beats.indexOf(beat) < block.beats.length - 1;
 
 // Moves the paragraph the cursor is in, and those after it (or before it, going up), to the neighbouring photo.
 function moveText(block, beat, box, down) {
@@ -608,7 +757,11 @@ function moveText(block, beat, box, down) {
   if (down) {
     if (!hasNext(block, beat)) return;
     const text = beat.text.splice(count(at));
-    if (beat.photos.length > 1) beats.splice(b + 1, 0, makeBeat(beat.photos.splice(1), text));
+    const rest = layOut(beat).main.slice(1);
+    if (rest.length) {
+      beat.photos = beat.photos.filter((p) => !rest.includes(p));
+      beats.splice(b + 1, 0, makeBeat(rest, text));
+    }
     else beats[b + 1].text.unshift(...text);
   } else {
     if (!b) return;
@@ -637,11 +790,17 @@ function drawBeat(block, beat, b) {
     toast('Blank lines are not kept. To put this text beside the next photo, press Ctrl+Enter.', { action: 'Got it', onaction: () => {} });
   });
   const mover = (label, down, title) => button(label, () => moveText(block, beat, box, down), { title, onmousedown: (e) => e.preventDefault() }); // keeps the cursor in the text
-  return el('div', { class: 'beat' },
-    el('div', { class: 'photos' }, beat.photos.length ? beat.photos.map((p) => shot(block, beat, p)) : photoDrop(block, 'Add a photo')),
-    el('div', { class: 'words' }, box, (b > 0 || hasNext(block, beat)) && el('div', { class: 'movers' },
+  const { main, end, over, under, wide } = layOut(beat);
+  const frame = frameOf(beat);
+  const column = (photos, cls) => photos.length > 0 && el('div', { class: `photos${cls}` }, photos.map((p) => shot(block, beat, p)));
+  const row = (photos, cls) => photos.length > 0 && el('div', { class: `photos ${cls}`, style: `--each: ${shareOf(photos)}` }, photos.map((p) => shot(block, beat, p)));
+  return el('div', { class: `beat ${frame.cls}`, style: frame.style || undefined, dataset: { beat: String(b) } },
+    beat.photos.length ? column(main, '') : el('div', { class: 'photos' }, photoDrop(block, 'Add a photo')),
+    el('div', { class: 'words' }, row(over, 'is-over'), box, row(under, 'is-under'), el('div', { class: 'movers' },
+      beat.photos.length > 0 && button('+ Photo here', async () => addPhotos(block, await pickFiles(true), { beat, zone: 'under' }), { title: 'Adds a photo under this text. Use Place on the photo to move it or change its size.' }),
       b > 0 && mover('↑ Put beside photo above', false, 'Moves the paragraph your cursor is in, and any before it'),
-      hasNext(block, beat) && mover('↓ Put beside next photo', true, 'Moves the paragraph your cursor is in, and any after it (Ctrl+Enter)'))));
+      hasNext(block, beat) && mover('↓ Put beside next photo', true, 'Moves the paragraph your cursor is in, and any after it (Ctrl+Enter)'))),
+    column(end, ' is-end'), row(wide, 'is-wide'));
 }
 
 const photoDrop = (block, label) => el('button', { type: 'button', class: 'photo-drop', onclick: async () => addPhotos(block, await pickFiles(true)) },
@@ -796,7 +955,7 @@ function dropAfter(row, e, block) {
 
 /* ---------- dropping photos on the page ---------- */
 
-const clearMarks = () => document.querySelectorAll('.drop-target, .drop-before, .drop-after').forEach((n) => n.classList.remove('drop-target', 'drop-before', 'drop-after'));
+const clearMarks = () => { document.querySelector('.zones')?.remove(); document.querySelectorAll('.drop-target, .drop-before, .drop-after').forEach((n) => n.classList.remove('drop-target', 'drop-before', 'drop-after')); };
 const hasFiles = (e) => e.dataTransfer?.types.includes('Files');
 
 function dropPlace(target) {
@@ -807,19 +966,41 @@ function dropPlace(target) {
   return block ? { node, block } : { node: null, index: endIndex() };
 }
 
+// Shows the places over the move under the mouse, and says which one it is on: { block, beat, zone }.
+function zoneAt(e) {
+  const node = e.target.closest?.('.beat');
+  const block = node && doc.report.blocks.find((b) => String(b.key) === node.closest('.turn')?.dataset.key);
+  if (!block) return null;
+  if (!node.querySelector(':scope > .zones')) { clearMarks(); node.append(zoneMap()); }
+  const zone = document.elementFromPoint(e.clientX, e.clientY)?.closest('.zone');
+  for (const z of node.querySelectorAll('.zone')) z.classList.toggle('is-over', z === zone);
+  return { block, beat: block.beats[Number(node.dataset.beat)], zone: zone?.dataset.zone };
+}
+
 window.addEventListener('dragover', (e) => {
-  if (!hasFiles(e)) return;
+  const moving = doc?.carrying;
+  if (!hasFiles(e) && !moving) return;
   e.preventDefault();
   if (!doc || document.querySelector('dialog[open]')) { e.dataTransfer.dropEffect = 'none'; return; }
+  if (zoneAt(e)) return;
   clearMarks();
+  if (moving) { e.dataTransfer.dropEffect = 'none'; return; }
   dropPlace(e.target).node?.classList.add('drop-target');
 });
 window.addEventListener('dragleave', (e) => { if (!e.relatedTarget) clearMarks(); });
 window.addEventListener('drop', (e) => {
-  if (!hasFiles(e)) return;
+  const moving = doc?.carrying;
+  if (!hasFiles(e) && !moving) return;
   e.preventDefault();
-  clearMarks();
   if (!doc || document.querySelector('dialog[open]')) return;
+  const spot = zoneAt(e);
+  clearMarks();
+  if (moving) {
+    doc.carrying = null;
+    if (spot?.zone) dropPhoto(moving, spot.block, spot.beat, spot.zone);
+    return;
+  }
+  if (spot) { addPhotos(spot.block, [...e.dataTransfer.files], spot.zone ? spot : undefined); return; }
   const { block, index } = dropPlace(e.target);
   const files = [...e.dataTransfer.files];
   if (block) addPhotos(block, files); else addPhotoMoves(index, files);

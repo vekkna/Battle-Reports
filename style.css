@@ -123,7 +123,7 @@ img {
 /* Each turn: photo on one side, caption on the other, alternating */
 .turn {
   display: grid;
-  grid-template-columns: minmax(260px, 460px) 1fr;
+  grid-template-columns: var(--photo, minmax(260px, 460px)) minmax(0, 1fr);
   gap: 1.5rem;
   align-items: start;
   margin: 2rem 2rem;
@@ -136,25 +136,34 @@ img {
   counter-reset: round turn;
 }
 
-.turn:nth-of-type(odd) {
-  grid-template-columns: 1fr minmax(260px, 460px);
-}
-
-.turn:nth-of-type(odd) > img,
-.turn:nth-of-type(odd) > .photos,
-.turn:nth-of-type(odd) > .beat > img,
-.turn:nth-of-type(odd) > .beat > .photos {
-  order: 2;
-}
 
 /* A move with several photos that each have their own text: one <div class="beat"> per photo.
    Each beat is a row, so the text always stays level with its photo. */
 .beat {
   grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: inherit;
+  grid-template-columns: var(--photo, minmax(260px, 460px)) minmax(0, 1fr);
   gap: inherit;
   align-items: start;
+}
+
+/* Photo on the right: every other move, unless it has been given a side of its own */
+.turn:nth-of-type(odd):not(.is-left, .is-both),
+.turn:nth-of-type(odd) > .beat:not(.is-left, .is-both),
+.turn.is-right,
+.beat.is-right {
+  grid-template-columns: minmax(0, 1fr) var(--photo, minmax(260px, 460px));
+}
+
+.turn:nth-of-type(odd):not(.is-left, .is-both) > :is(.caption, .words),
+.turn:nth-of-type(odd) > .beat:not(.is-left, .is-both) > :is(.caption, .words),
+:is(.turn, .beat).is-right > :is(.caption, .words) {
+  order: -1;
+}
+
+/* Photos on both sides, with the text between them */
+:is(.turn, .beat).is-both {
+  grid-template-columns: var(--photo, 32%) minmax(0, 1fr) var(--photo-end, 32%);
 }
 
 /* Two or more photos sharing the same text: wrap them in <div class="photos"> */
@@ -162,6 +171,30 @@ img {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
+}
+
+/* Photos above or under the text go with it inside <div class="words">. Photos across the page come last in the move.
+   Each row of photos shares its width equally (--each), except photos with a size of their own (--w). */
+.words {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+}
+
+.photos:is(.is-over, .is-under, .is-wide) {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: flex-start;
+}
+
+.photos:is(.is-over, .is-under, .is-wide) > * {
+  flex: none;
+  width: calc((100% + 1rem) * var(--w, var(--each, 1)) - 1rem - 0.1px);
+}
+
+.photos.is-wide {
+  grid-column: 1 / -1;
 }
 
 .caption {
@@ -241,9 +274,9 @@ img {
   padding-top: 0;
 }
 
-/* A move with no photo: the text uses the full width */
-.turn > .caption:only-child,
-.beat > .caption:only-child {
+/* A move with no photo beside the text: the text uses the full width */
+.turn > :is(.caption, .words):first-child,
+.beat > :is(.caption, .words):first-child {
   grid-column: 1 / -1;
 }
 
@@ -358,6 +391,13 @@ figure.map {
   }
 }
 
+/* The text column is narrow here, so keep the photos above and under it from shrinking to thumbnails */
+@media (max-width: 1000px) {
+  .photos:is(.is-over, .is-under) > * {
+    min-width: min(100%, 15rem);
+  }
+}
+
 /* Phone: one column */
 @media (max-width: 700px) {
   /* Phone: no grid at all, just stack the photo(s) above the caption */
@@ -380,6 +420,15 @@ figure.map {
   .beat > img,
   .beat > .photos {
     margin-bottom: 0.5rem;
+  }
+
+  .words + .photos,
+  .caption + .photos {
+    margin-top: 1rem;
+  }
+
+  .photos:is(.is-over, .is-under, .is-wide) > * {
+    width: 100%;
   }
 
   .setup,

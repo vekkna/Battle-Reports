@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
+const uploader = require('./upload.cjs');
 
 const ROOT = path.resolve(process.env.BATTLE_ROOT || path.join(__dirname, '..'));
 const EDITOR = __dirname;
@@ -198,16 +199,20 @@ function listMaps(id) {
   }));
 }
 
+// The pictures a report shows, and the one on its home page card.
+function picturesOf(id) {
+  const html = read(path.join(REPORTS, id, 'index.html'));
+  const shown = [...html.matchAll(/<(?:img|a)\b[^>]*?\b(?:src|href)="((?:images|maps)\/[^"]+)"/g)].map((m) => unescapeHtml(m[1]));
+  return [...new Set([...shown, readCards()[id]?.image].filter(Boolean))];
+}
+
 // Only the pictures a report shows go to GitHub. The originals behind cropped photos, and spare photos, stay on this computer.
 function writeUploadList(id) {
-  const html = read(path.join(REPORTS, id, 'index.html'));
-  const shown = [...html.matchAll(/<(?:img|a)\b[^>]*?\b(?:src|href)="images\/([^"]+)"/g)].map((m) => m[1]);
-  const card = readCards()[id]?.image?.match(/^images\/(.+)$/)?.[1];
-  const names = [...new Set([...shown, card].filter(Boolean))].map((n) => n.replace(/&amp;/g, '&')).sort();
+  const names = picturesOf(id).filter((p) => p.startsWith('images/')).map((p) => p.slice('images/'.length)).sort();
   const file = path.join(REPORTS, id, 'images', '.gitignore');
   const text = ['# Written by the Battle Report Editor each time the report is saved.', '# Only the pictures used in the report are uploaded to GitHub.', '/*', '!/.gitignore',
     ...names.map((n) => `!/${n.replace(/[\\[\]*? ]/g, '\\$&')}`), ''].join('\n');
-  if (!fs.existsSync(file) || read(file) !== text) write(file, text);
+  if (!fs.existsSync(file) || read(file).replace(/\r/g, '') !== text) write(file, text);
 }
 
 function saveImage(id, original, data) {
@@ -237,6 +242,14 @@ function saveMap(id, body) {
   return { name, src: `images/${name}.png` };
 }
 
+/* ---------- publishing ---------- */
+
+const publish = uploader(ROOT, {
+  reports: listReports,
+  pictures: () => listReports().flatMap(({ id, title }) => picturesOf(id).map((p) => ({ title, file: `reports/${id}/${p}` }))),
+  refresh: () => { for (const id of reportIds()) if (fs.existsSync(path.join(REPORTS, id, 'images', '.gitignore'))) writeUploadList(id); },
+});
+
 /* ---------- routes ---------- */
 
 async function api(req, parts, query, body) {
@@ -247,6 +260,7 @@ async function api(req, parts, query, body) {
     case 'GET ping': return { app: 'battle-report-editor' };
     case 'GET reports': return listReports();
     case 'POST reports': return createReport();
+    case 'POST publish': return publish(json().go === true);
     case 'GET maps': return reportIds().reverse().flatMap(listMaps);
     case 'GET reports/:id': {
       const html = read(path.join(reportDir(id), 'index.html'));

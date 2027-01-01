@@ -1,5 +1,6 @@
 // Reads a report's index.html into a list of blocks, and writes the blocks back as HTML
 // laid out the same way as the hand-made reports.
+import { frameOf, layOut, shareOf } from './place.js';
 
 const WIDTH = 120;
 const ENTITIES = { '’': '&rsquo;', '‘': '&lsquo;', '“': '&ldquo;', '”': '&rdquo;', '–': '&ndash;', '—': '&mdash;', '…': '&hellip;', '\u00a0': '&nbsp;' };
@@ -78,7 +79,21 @@ function photo(img) {
   };
 }
 
-const readBeat = (el) => makeBeat([...el.querySelectorAll('img')].map(photo), [...el.querySelectorAll('.caption')].flatMap(readParagraphs));
+// See place.js for what the places and sizes mean.
+function readPlace(img, row) {
+  const has = (node, names) => names.find((n) => node?.classList.contains(`is-${n}`));
+  const size = (node, name) => Number((node.getAttribute('style') || '').match(new RegExp(`${name}:\\s*([\\d.]+)`))?.[1]) || 0;
+  const group = img.closest('.photos');
+  const side = has(row, ['left', 'right', 'both']);
+  const end = side === 'both' && has(group, ['end']);
+  const inRow = has(group, ['over', 'under', 'wide']);
+  const place = inRow || (side === 'both' ? (end ? 'right' : 'left') : side);
+  const w = inRow ? size(img, '--w') : size(row, end ? '--photo-end' : '--photo') / 100;
+  return { ...(place ? { place } : {}), ...(w > 0 && w <= 1 ? { w } : {}) };
+}
+const readBeat = (el) => makeBeat([...el.querySelectorAll('img')].map((img) => ({ ...photo(img), ...readPlace(img, el) })), [...el.querySelectorAll('.caption')].flatMap(readParagraphs));
+// Whether a move, or one beat of it, holds only what this editor can write back.
+const isBeat = (el) => [...el.children].every((c) => c.matches('img, .photos, .caption, .words')) && [...el.querySelectorAll('.words > *')].every((c) => c.matches('.photos, .caption'));
 
 function readBlock(el) {
   const only = (selector) => [...el.children].every((c) => c.matches(selector));
@@ -90,8 +105,8 @@ function readBlock(el) {
     });
   }
   if (el.matches('.turn-heading') && only('strong, b, em, i')) return makeBlock('heading', { name: readLine(el) });
-  if (el.matches('section.turn') && only('img, .photos, .caption')) return makeBlock('turn', { beats: [readBeat(el)] });
-  if (el.matches('section.turn') && only('.beat') && el.querySelectorAll('.beat > :not(img, .photos, .caption)').length === 0) {
+  if (el.matches('section.turn') && isBeat(el)) return makeBlock('turn', { beats: [readBeat(el)] });
+  if (el.matches('section.turn') && only('.beat') && [...el.children].every(isBeat)) {
     return makeBlock('turn', { beats: [...el.children].map(readBeat) });
   }
   if (el.matches('.map') && only('img, .map-caption') && el.querySelectorAll('img').length === 1) {
@@ -150,15 +165,25 @@ function wrap(html, indent) {
   return [...lines, line].join('\n').replace(/\u0001/g, ' ');
 }
 
-const imgTag = ({ src, alt, crop, clean, marks }, indent) => `${' '.repeat(indent)}<img src="${escapeAttr(src)}" alt="${escapeAttr(alt)}"${crop ? ` data-crop="${escapeAttr([...crop.box, crop.from].join(' '))}"` : ''}${clean ? ` data-clean="${escapeAttr(clean)}"` : ''}${marks?.length ? ` data-marks="${escapeAttr(JSON.stringify(marks))}"` : ''}>`;
+const imgTag = ({ src, alt, crop, clean, marks }, indent, w) => `${' '.repeat(indent)}<img src="${escapeAttr(src)}" alt="${escapeAttr(alt)}"${crop ? ` data-crop="${escapeAttr([...crop.box, crop.from].join(' '))}"` : ''}${clean ? ` data-clean="${escapeAttr(clean)}"` : ''}${marks?.length ? ` data-marks="${escapeAttr(JSON.stringify(marks))}"` : ''}${w ? ` style="--w: ${Math.round(w * 100) / 100}"` : ''}>`;
 const paragraphs = (text, indent, open = '<p>') => (text.length ? text : ['']).map((t) => wrap(`${open}${t}</p>`, indent));
 
-function writeBeat({ photos, text }, indent, isFirst) {
+function writeBeat(beat, indent, isFirst) {
   const pad = ' '.repeat(indent);
+  const { main, end, over, under, wide } = layOut(beat);
+  const column = (photos, cls) => (photos.length ? [`${pad}<div class="photos${cls}">`, ...photos.map((p) => imgTag(p, indent + 2)), `${pad}</div>`] : []);
+  const row = (photos, cls, n) => (photos.length ? [`${' '.repeat(n)}<div class="photos ${cls}" style="--each: ${shareOf(photos)}">`, ...photos.map((p) => imgTag(p, n + 2, p.w)), `${' '.repeat(n)}</div>`] : []);
+  const caption = (n) => [`${' '.repeat(n)}<div class="caption${isFirst ? '' : ' is-more'}">`, ...paragraphs(beat.text, n + 2), `${' '.repeat(n)}</div>`];
   return [
-    ...(photos.length > 1 ? [`${pad}<div class="photos">`, ...photos.map((p) => imgTag(p, indent + 2)), `${pad}</div>`] : photos.map((p) => imgTag(p, indent))),
-    `${pad}<div class="caption${isFirst ? '' : ' is-more'}">`, ...paragraphs(text, indent + 2), `${pad}</div>`];
+    ...(main.length > 1 ? column(main, '') : main.map((p) => imgTag(p, indent))),
+    ...(over.length || under.length ? [`${pad}<div class="words">`, ...row(over, 'is-over', indent + 2), ...caption(indent + 2), ...row(under, 'is-under', indent + 2), `${pad}</div>`] : caption(indent)),
+    ...column(end, ' is-end'), ...row(wide, 'is-wide', indent)];
 }
+
+const openTag = (tag, cls, beat) => {
+  const frame = frameOf(beat);
+  return `<${tag} class="${cls}${frame.cls ? ` ${frame.cls}` : ''}"${frame.style ? ` style="${frame.style}"` : ''}>`;
+};
 
 function writeBlock(b) {
   switch (b.type) {
@@ -167,9 +192,8 @@ function writeBlock(b) {
       ...b.photos.map((p) => imgTag(p, 8)), '      </section>'];
     case 'heading': return [wrap(`<h2 class="turn-heading">${escapeText(b.name)}</h2>`, 6)];
     case 'turn': return [
-      '      <section class="turn">',
-      ...(b.beats.length === 1 ? writeBeat(b.beats[0], 8, true)
-        : b.beats.flatMap((beat, i) => ['        <div class="beat">', ...writeBeat(beat, 10, i === 0), '        </div>'])),
+      ...(b.beats.length === 1 ? [`      ${openTag('section', 'turn', b.beats[0])}`, ...writeBeat(b.beats[0], 8, true)]
+        : ['      <section class="turn">', ...b.beats.flatMap((beat, i) => [`        ${openTag('div', 'beat', beat)}`, ...writeBeat(beat, 10, i === 0), '        </div>'])]),
       '      </section>'];
     case 'map': return !b.src ? [] : [
       `      <${b.tag} class="map">`, imgTag(b, 8),
@@ -185,10 +209,13 @@ function writeBlock(b) {
   }
 }
 
+// Placed photos need the style.css that came with them, so ask for it by number in case a visitor's browser has kept an older one.
+const withNewStyles = (head, blocks) => (blocks.some((b) => photosOf(b).some((p) => p.place || p.w)) ? head.replace(/style\.css\?v=[0-4]"/, 'style.css?v=5"') : head);
+
 export function writeReport(report) {
   const title = wrap(escapeText(report.title), 0).replace(/\n\s*/g, ' ');
   const html = [
-    writeStyle(report.before, report.style).replace(/<title>[\s\S]*?<\/title>/, () => `<title>${title}</title>`) + '<main class="report">',
+    writeStyle(withNewStyles(report.before, report.blocks), report.style).replace(/<title>[\s\S]*?<\/title>/, () => `<title>${title}</title>`) + '<main class="report">',
     '      <header>', `        <h1>${title}</h1>`, '      </header>',
     ...report.blocks.flatMap(writeBlock),
     `      ${report.pager}`,
